@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (Python 3.11 + Wine GUI)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install host tools (Wine, Xvfb, xdotool, ImageMagick, busybox)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wine wine64 xvfb xdotool imagemagick busybox-static \
+            || sudo apt-get install -y --no-install-recommends wine xvfb xdotool imagemagick busybox-static
+          wine --version || true
+          xvfb-run --help >/dev/null
+
+      - name: Install aisb (no runtime dependencies)
+        run: python -m pip install -e .
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t . -v
+
+      - name: CLI smoke test
+        run: bash scripts/smoke.sh
+
+  compat:
+    name: tests (Python ${{ matrix.python }}, no Wine)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install busybox (rootfs backend test)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends busybox-static
+          test -x /bin/busybox || test -x /usr/bin/busybox
+
+      - name: Unit tests (Wine-dependent tests skip automatically)
+        run: python -m unittest discover -s tests -t .
+
+      - name: CLI smoke test (no Windows step)
+        run: bash scripts/smoke.sh
