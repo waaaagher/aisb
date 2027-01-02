@@ -26,6 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from ..core.budget import acquire_heavy, budget_active, emulator_budget, nice_prefix, release_heavy, thread_env, update_heavy_child, wine_xvfb_screen
 from ..core.errors import BackendError, InvalidInput, RuntimeUnavailable
 from ..core.util import gen_id, now_ts
 from .base import BaseRuntime
@@ -50,6 +51,24 @@ def _find_qemu(ctx: Any) -> Optional[str]:
     if configured and os.access(configured, os.X_OK):
         return configured
     return shutil.which("qemu-system-x86_64")
+
+
+def _pid_alive(pid: Any) -> bool:
+    try:
+        p = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if p <= 0:
+        return False
+    try:
+        os.kill(p, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
 
 
 def _wine_version(exe: str) -> Optional[str]:
@@ -124,7 +143,7 @@ class WindowsRuntime(BaseRuntime):
                 "available": wine_ok,
                 "version": version,
                 "path": wine,
-                "detail": "headless Wine prefix per sandbox; xvfb-run used for GUI installers",
+                "detail": "headless Wine prefix per sandbox; console programs avoid Xvfb, GUI installers use a budget-sized xvfb-run screen",
                 "hint": None if wine_ok else "Install Wine: `sudo apt-get install -y wine64 wine` (Debian/Ubuntu) or `sudo dnf install wine`.",
             },
             {
@@ -157,7 +176,7 @@ class WindowsRuntime(BaseRuntime):
             "WINEPREFIX": str(prefix),
             "WINEARCH": "win64",
             "WINEDEBUG": WINEDEBUG,
-            "WINEDLLOVERRIDES": "mscoree,mshtml=",
+            "WINEDLLOVERRIDES": "mscoree,mshtml=;winemenubuilder.exe=d;winedbg.exe=d",
             "LANG": "C.UTF-8",
             "LC_ALL": "C.UTF-8",
             # NOTE: do NOT set TMPDIR/TMP/TEMP here: Wine 9's wineboot aborts with
@@ -166,6 +185,8 @@ class WindowsRuntime(BaseRuntime):
             "XDG_CONFIG_HOME": str(base["base"] / "config"),
             "XDG_DATA_HOME": str(base["base"] / "data"),
         }
+        for k, v in thread_env(ctx).items():
+            env.setdefault(k, str(v))
         if display:
             env["DISPLAY"] = display
         if extra:
@@ -183,9 +204,12 @@ class WindowsRuntime(BaseRuntime):
             finally:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
-    def _xvfb_prefix(self, ctx: Any) -> List[str]:
+    def _xvfb_prefix(self, ctx: Any, *, gui: bool = True) -> List[str]:
+        """xvfb-run wrapper for GUI Wine work; console programs never start Xvfb."""
+        if not gui:
+            return []
         if shutil.which("xvfb-run") and (ctx.cfg.get("wine", {}) or {}).get("use_xvfb", True):
-            return ["xvfb-run", "-a", "-s", "-screen 0 1280x800x24"]
+            return ["xvfb-run", "-a", "-s", f"-screen 0 {wine_xvfb_screen(ctx)} -nolisten tcp"]
         return []
 
     def ensure_prefix(self, ctx: Any, sb: Dict[str, Any]) -> Path:
@@ -219,12 +243,12 @@ class WindowsRuntime(BaseRuntime):
                 )
         return prefix
 
-    def _run_wine(self, ctx, sb, wine_args: List[str], *, timeout: float = 240, display: Optional[str] = None, extra_env: Optional[Dict[str, str]] = None, stdin: Optional[bytes] = None) -> Dict[str, Any]:
+    def _run_wine(self, ctx, sb, wine_args: List[str], *, timeout: float = 240, display: Optional[str] = None, extra_env: Optional[Dict[str, str]] = None, stdin: Optional[bytes] = None, gui: bool = False) -> Dict[str, Any]:
         wine = _find_wine(ctx)
         if not wine:
             raise RuntimeUnavailable("Wine is not installed", hint="apt-get install -y wine64 wine")
         env = self._env(ctx, sb, display=display, extra=extra_env)
-        prefix = self._xvfb_prefix(ctx) if (display is None and shutil.which("xvfb-run")) else []
+        prefix = self._xvfb_prefix(ctx, gui=True) if (display is None and gui) else []
         argv = [*prefix, wine, *wine_args]
         try:
             res = run_process(argv, env=env, timeout=timeout, stdin=stdin, max_output=int(ctx.cfg.get("max_output_bytes", 262144)), log_dir=str(ctx.cfg.logs_dir / "exec"), log_prefix=f"wine_{sb['id']}")
@@ -323,7 +347,7 @@ class WindowsRuntime(BaseRuntime):
                 installer = bool(meta.get("installer_hint")) or _installer_kind(blob_path) is not None
                 if installer:
                     kind = _installer_kind(blob_path)
-                    res = self._run_wine(ctx, sb, [str(dest), *_installer_args(kind)], timeout=300)
+                    res = self._run_wine(ctx, sb, [str(dest), *_installer_args(kind)], timeout=300, gui=True)
                     after = self._exe_index(prefix)
                     new_rels = sorted(set(after) - set(before))
                     entry = self._pick_entry(prefix, new_rels)
@@ -414,13 +438,16 @@ class WindowsRuntime(BaseRuntime):
                 display_info = None
         display = display_info["display"] if display_ready else None
         env = self._env(ctx, sb, display=display)
-        argv = ([*self._xvfb_prefix(ctx)] if display is None and shutil.which("xvfb-run") else []) + [wine or "wine", *wine_args]
+        # Console programs run headless without Xvfb; GUI programs use the virtual
+        # display when available, falling back to a budget-sized xvfb-run.
+        gui_xvfb = self._xvfb_prefix(ctx, gui=True) if (display is None and is_gui) else []
+        argv = [*gui_xvfb, wine or "wine", *wine_args]
         log_dir = ctx.cfg.logs_dir / "exec"
         if not wait:
             log_dir.mkdir(parents=True, exist_ok=True)
             log_path = log_dir / f"wine_{sb['id']}_{int(now_ts())}.log"
-            logf = open(log_path, "wb")
-            proc = subprocess.Popen(argv, env=env, stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+            with open(log_path, "wb") as logf:
+                proc = subprocess.Popen(argv, env=env, stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)
             return {
                 "ok": True, "started": True, "detached": True, "pid": proc.pid, "sandbox_id": sb["id"], "runtime": "windows", "backend": "wine",
                 "entry": entry, "gui": is_gui, "display": display_info, "log": str(log_path),
@@ -456,7 +483,7 @@ class WindowsRuntime(BaseRuntime):
             if pmeta.get("uninstaller"):
                 unins = prefix / pmeta["uninstaller"]
                 if unins.exists():
-                    self._run_wine(ctx, sb, [str(unins), "/S"], timeout=120)
+                    self._run_wine(ctx, sb, [str(unins), "/S"], timeout=120, gui=True)
                     removed.append(str(unins))
             for rel in pmeta.get("created_dirs") or []:
                 d = prefix / rel
@@ -479,6 +506,9 @@ class WindowsRuntime(BaseRuntime):
     # ---- vm lifecycle ----------------------------------------------------
     def start(self, ctx, sb):
         if sb["backend"] == "qemu":
+            existing = sb.get("config", {}).get("qemu_pid")
+            if existing and _pid_alive(existing):
+                return {"status": "running", "pid": int(existing), "rdp": sb.get("config", {}).get("rdp"), "reused": True, "note": "VM is already running; reuse the existing instance or sandbox.stop it first."}
             wcfg = ctx.cfg.get("windows", {}) or {}
             qemu = _find_qemu(ctx)
             qcow2 = wcfg.get("qcow2")
@@ -487,18 +517,27 @@ class WindowsRuntime(BaseRuntime):
             base = ctx.paths(sb["id"])
             rdp_port = int(wcfg.get("rdp_port", 13389))
             accel = ["-enable-kvm"] if os.path.exists("/dev/kvm") else ["-accel", "tcg"]
+            qb = emulator_budget(ctx, int(wcfg.get("qemu_memory_mb", 4096)), 2)
+            nice = nice_prefix(ctx)
+            # One heavy backend at a time on small hosts; raises E_BUSY when another is live.
+            acquire_heavy(ctx, sb["id"], "windows", "qemu")
             argv = [
-                qemu, *accel,
-                "-m", str(int(wcfg.get("qemu_memory_mb", 4096))), "-smp", "2", "-snapshot",
+                *nice, qemu, *accel,
+                "-m", str(qb["memory_mb"]), "-smp", str(qb["cores"]), "-snapshot",
                 "-drive", f"file={qcow2},format=qcow2,if=virtio",
                 "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{rdp_port}-:3389",
                 "-display", "none", "-vga", "std",
             ]
             log_path = ctx.cfg.logs_dir / f"qemu_{sb['id']}.log"
-            logf = open(log_path, "wb")
-            proc = subprocess.Popen(argv, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
-            self.sandboxes_update(ctx, sb, {"qemu_pid": proc.pid, "rdp": f"127.0.0.1:{rdp_port}"})
-            return {"status": "running", "pid": proc.pid, "rdp": f"127.0.0.1:{rdp_port}", "note": "Connect with any RDP client; VM runs in snapshot mode so disk changes are discarded on stop."}
+            try:
+                with open(log_path, "wb") as logf:
+                    proc = subprocess.Popen(argv, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
+            except Exception:
+                release_heavy(ctx, sb["id"])
+                raise
+            update_heavy_child(ctx, sb["id"], proc.pid)
+            self.sandboxes_update(ctx, sb, {"qemu_pid": proc.pid, "rdp": f"127.0.0.1:{rdp_port}", "memory_mb": qb["memory_mb"], "cores": qb["cores"], "qemu_budget": {"profile": qb["profile"], "active": qb["active"], "capped_memory": qb["capped_memory"], "capped_cores": qb["capped_cores"]}})
+            return {"status": "running", "pid": proc.pid, "rdp": f"127.0.0.1:{rdp_port}", "memory_mb": qb["memory_mb"], "cores": qb["cores"], "note": "Connect with any RDP client; VM runs in snapshot mode so disk changes are discarded on stop."}
         return {"status": "running"}
 
     def stop(self, ctx, sb):
@@ -512,7 +551,17 @@ class WindowsRuntime(BaseRuntime):
                 except OSError:
                     pass
             self.sandboxes_update(ctx, sb, {"qemu_pid": None})
+        if sb.get("backend") == "qemu":
+            release_heavy(ctx, sb["id"])
         return {"status": "stopped"}
+
+    def cleanup(self, ctx, sb):
+        try:
+            if sb.get("backend") == "qemu" and sb.get("config", {}).get("qemu_pid"):
+                self.stop(ctx, sb)
+        finally:
+            if sb.get("backend") == "qemu":
+                release_heavy(ctx, sb["id"])
 
     @staticmethod
     def sandboxes_update(ctx, sb, patch):

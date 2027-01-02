@@ -21,12 +21,23 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..core.budget import nice_prefix, thread_env
 from ..core.errors import BackendError, InvalidInput, NotFound, RuntimeUnavailable
 from ..core.util import gen_id, safe_join
 from .base import BaseRuntime
 from .proc import default_env, run_process
 
 DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def _budget_env(ctx: Any, env: Optional[Dict[str, str]]) -> Dict[str, str]:
+    """Thread caps from the small-host budget; user-supplied env always wins."""
+    merged: Dict[str, str] = {}
+    for k, v in thread_env(ctx).items():
+        merged[str(k)] = str(v)
+    if env:
+        merged.update(env)
+    return merged
 
 
 @functools.lru_cache(maxsize=16)
@@ -164,7 +175,7 @@ class LinuxRuntime(BaseRuntime):
             raise NotFound(f"cwd does not exist in sandbox: {cwd}")
         net = sb["config"].get("network", True) if network is None else network
         timeout = self._timeout(ctx, timeout)
-        run_env = default_env(str(base["home"]), str(base["tmp"]), sb["id"], "linux", env)
+        run_env = default_env(str(base["home"]), str(base["tmp"]), sb["id"], "linux", _budget_env(ctx, env))
         if isinstance(cmd, (list, tuple)):
             script_argv = ["sh", "-c", 'exec "$@"', "sh", *[str(c) for c in cmd]]
             inner_desc = shlex.join([str(c) for c in cmd])
@@ -188,7 +199,7 @@ class LinuxRuntime(BaseRuntime):
                 "network isolation was requested (network=false) but this host cannot create a network namespace (`unshare --net` failed)",
                 hint="Unprivileged user namespaces are restricted on this host (Ubuntu 24.04 AppArmor blocks them by default). Allow them as root (`sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`), or run the command with network=true.",
             )
-        argv = prefix + script_argv
+        argv = [*nice_prefix(ctx), *prefix, *script_argv]
         try:
             res = run_process(
                 argv,
@@ -222,7 +233,7 @@ class LinuxRuntime(BaseRuntime):
         rel_cwd = "/workspace" + (("/" + str(cwd).lstrip("/")) if cwd else "")
         net = sb["config"].get("network", True) if network is None else network
         timeout = self._timeout(ctx, timeout)
-        extra = env or {}
+        extra = _budget_env(ctx, env)
 
         if isinstance(cmd, (list, tuple)):
             inner_script = "exec " + shlex.join([str(c) for c in cmd])
@@ -274,7 +285,7 @@ class LinuxRuntime(BaseRuntime):
         if not net:
             flags.append("--net")
             isolation.append("net")
-        argv = ["unshare", *flags, "--", "sh", "-c", outer]
+        argv = [*nice_prefix(ctx), "unshare", *flags, "--", "sh", "-c", outer]
         res = run_process(
             argv,
             env={"PATH": os.environ.get("PATH", DEFAULT_PATH)},
@@ -336,8 +347,8 @@ class LinuxRuntime(BaseRuntime):
         timeout = self._timeout(ctx, timeout)
         if not network and sb["config"].get("network", True):
             ctx.events.emit("runtime.note", tool="sandbox.exec", sandbox_id=sb["id"], summary="docker network toggle requires container recreation; using container default network")
-        docker_cmd: List[str] = ["docker", "exec", "-i"]
-        for k, v in (env or {}).items():
+        docker_cmd: List[str] = [*nice_prefix(ctx), "docker", "exec", "-i"]
+        for k, v in _budget_env(ctx, env).items():
             if isinstance(k, str) and k.replace("_", "").isalnum():
                 docker_cmd += ["-e", f"{k}={v}"]
         workdir = "/workspace" + (("/" + str(cwd).lstrip("/")) if cwd else "")

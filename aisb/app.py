@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 
 from . import __version__
 from .core import Config, Database, EventLog
+from .core.budget import budget_summary, resolve_profile
 from .memory import MemoryStore
 from .net import NetManager
 from .packages.manager import PackageManager
@@ -45,6 +46,11 @@ class AppContext:
         runtimes = {}
         for rt in all_runtimes():
             runtimes[rt.name] = rt.describe(self)
+        try:
+            budget = budget_summary(self)
+        except Exception:
+            budget = {}
+        profile = resolve_profile(self)
         return {
             "name": "aisb",
             "version": __version__,
@@ -59,7 +65,9 @@ class AppContext:
                 "kvm": __import__("os").path.exists("/dev/kvm"),
                 "tools": {t: shutil.which(t) for t in ("unshare", "chroot", "wine", "wineboot", "xvfb-run", "Xvfb", "xdotool", "import", "adb", "waydroid", "docker", "qemu-system-x86_64", "dpkg-deb")},
                 "resources": _host_resources(),
+                "profile": profile,
             },
+            "budget": budget,
             "storage": {
                 "db_path": str(self.cfg.db_path),
                 "db_size": self.cfg.db_path.stat().st_size if self.cfg.db_path.exists() else 0,
@@ -74,6 +82,7 @@ class AppContext:
                 "windows/wine runs PE + installers in a private WINEPREFIX; GUI apps use Xvfb + xdotool.",
                 "android/lite stages and analyzes APKs; launch needs adb, waydroid, redroid or a QEMU image.",
                 "host.resources is cgroup-aware (effective CPU/RAM); net.* provides a local host proxy and guarded host-side fetch for sandboxes.",
+                "budget.profile is small on <=2 vCPU or <=4.5 GB RAM hosts: one heavy backend at a time (E_BUSY), nice + thread caps for sandbox commands, lighter Wine Xvfb and Android Emulator guest RAM/cores.",
             ],
         }
 

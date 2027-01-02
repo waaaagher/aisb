@@ -125,9 +125,12 @@ scripts/setup_android_host.sh                 # 默认 AVD 名 aisb30、AVD 目�
 
 ```
 ANDROID_I_WANT_MY_TCG=yes ANDROID_SDK_ROOT=<sdk> ANDROID_AVD_HOME=<avd_dir> \
-  emulator -avd <name> -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
-           -accel off -gpu swiftshader_indirect -memory 1536 -cores 2 [-port N] [emulator_flags…]
+  nice -n 10 emulator -avd <name> -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+           -accel off -gpu swiftshader_indirect -memory <预算后MB> -cores <预算后核数> \
+           -netdelay none -netspeed full [-http-proxy <url>] [-port N] [emulator_flags…]
 ```
+
+   small 主机（≤2 vCPU 或 ≤4.5 GB 内存）预算生效时，guest 内存封顶 `min(1024, 宿主有效内存×25%)`（128 MB 向上取整、最低 512 MB），`-cores` 封顶 2，并加 `nice -n 10`；同时该后端属于重后端，同一 `AISB_HOME` 同时只允许一个存活实例（第二个沙箱返回 `E_BUSY`，`sandbox.stop/delete` 释放；已在线模拟器复用不占新锁）。`doctor` 的 `emulator` 条目新增 `budget` 字段（`profile/active/capped_memory/capped_cores/nice`），`memory_mb/cores` 显示预算后的实际值。详见 [`RESOURCE_BUDGET.md`](RESOURCE_BUDGET.md)。
 
    没有 `/dev/kvm` 时**必须** `-accel off` 且环境变量 `ANDROID_I_WANT_MY_TCG=yes`，否则 emulator 直接退出（`Software CPU emulation (-accel off) is not supported ... set ANDROID_I_WANT_MY_TCG=yes`）。有 KVM 时自动用 `-accel on`（`android.accel=kvm|tcg|auto`）。
 2. `adb start-server`，每 4 秒轮询 `adb devices` 里 `emulator-<port>` 是否 `device`，再查 `getprop sys.boot_completed == 1`；超时由 `android.boot_timeout`（默认 **600** 秒，TCG 冷启动约 5–8 分钟）控制。进程中途退出会立刻报 `BackendError` 并指向日志 `<AISB_HOME>/logs/emulator_android_<sandbox_id>.log`。
@@ -166,7 +169,7 @@ ANDROID_I_WANT_MY_TCG=yes ANDROID_SDK_ROOT=<sdk> ANDROID_AVD_HOME=<avd_dir> \
 - `Software CPU emulation (-accel off) is not supported`：手动跑 emulator 时忘了 `ANDROID_I_WANT_MY_TCG=yes`（aisb 自动注入）。
 - 首次启动很慢 / 超时：TCG 是纯软件模拟，2 vCPU 冷启动 5–10 分钟正常；增大 `android.boot_timeout`。宿主重启后 `/tmp` 下的 AVD 会丢失，重跑 `scripts/setup_android_host.sh` 即可重建（同一镜像内容）。
 - `INSTALL_FAILED_NO_MATCHING_ABIS`：AVD 用的不是带 `libndk_translation` 的镜像（用 `system-images;android-30;google_apis;x86_64`），或者 APK 只有 32 位 ARM 库（`armeabi-v7a` 不在转译支持范围时改用 x86 镜像或真机）。
-- 内存不足 / 被 OOM：TCG 下模拟器 RSS 约为 guest 内存 + 1.2–1.8 GB；不要同时起多个 AVD。`emulator_memory_mb` 留空即按宿主内存自动取值（≥7 GB→2048、≥5 GB→1536、否则 1024），4 GB 宿主会自动用 1024 MB；也可显式设 `emulator_memory_mb: 1024`（更慢但不易被 OOM）。`aisb doctor` 的 `emulator` 条目会显示 `memory_mb` 与 `host_memory_mb`，便于确认实际取值。
+- 内存不足 / 被 OOM：TCG 下模拟器 RSS 约为 guest 内存 + 1.2–1.8 GB；不要同时起多个 AVD。`emulator_memory_mb` 留空即按宿主内存自动取值（≥7 GB→2048、≥5 GB→1536、否则 1024），small 主机再受预算上限（≤1024 MB 且 ≤宿主有效内存 25%）与单实例锁约束；也可显式设 `emulator_memory_mb: 1024`（更慢但不易被 OOM）。`aisb doctor` 的 `emulator` 条目会显示 `memory_mb`、`cores`、`host_memory_mb` 与 `budget`，便于确认实际取值。
 - 复用已有模拟器：拉起前会先检查 `emulator-<port>` 是否已 `device` 且 `sys.boot_completed=1`；已有则直接复用（沙箱配置写入 `emulator_reused=true`），不会重复启动第二个 AVD。
 - 快照：`android.emulator_snapshot` 传入命名快照后以 `-snapshot <name> -no-snapshot-save` 启动，可从已保存快照直接恢复跳过冷启动；保存快照用 `adb emu avd snapshot save <name>`（需宿主内存足够，建议 ≥8 GB 或先 `adb emu kill` 释放前先保存）。
 

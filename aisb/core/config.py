@@ -6,6 +6,8 @@ memories.
 """
 from __future__ import annotations
 
+import copy
+
 import json
 import os
 from pathlib import Path
@@ -29,6 +31,23 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "binary": None,
         "use_xvfb": True,
         "winetricks": None,
+        "xvfb_screen": None,  # None: 800x600x16 on small hosts, 1280x800x24 otherwise
+    },
+    "budget": {
+        "enabled": True,
+        "only_small": True,  # apply automatically only on small hosts (<=2 vCPU or <=4.5 GB RAM)
+        "profile_override": None,  # "small" | "standard" | None (force profile for tests/ops)
+        "single_heavy": True,  # one heavy backend (emulator/QEMU/Waydroid/Windows VM) at a time
+        "nice": True,  # run sandbox/heavy commands with nice -n nice_value
+        "nice_value": 10,
+        "thread_cap": True,  # inject OMP/OpenBLAS/MKL/NUMEXPR thread caps into sandbox commands
+        "thread_env": {
+            "OMP_NUM_THREADS": "1",
+            "OPENBLAS_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+            "NUMEXPR_NUM_THREADS": "1",
+        },
+        "wine_xvfb_screen": None,  # None: follow profile (800x600x16 small / 1280x800x24 standard)
     },
     "android": {
         "backend": "auto",
@@ -138,13 +157,15 @@ class Config:
 
     # ---- config ---------------------------------------------------------
     def _load(self) -> Dict[str, Any]:
-        data = dict(DEFAULT_CONFIG)
+        # Deep-copy: nested default sections must never be mutated in place by Config.set
+        # (a shallow copy leaked changes like budget.profile_override across instances).
+        data = copy.deepcopy(DEFAULT_CONFIG)
         if self.config_path.exists():
             try:
                 user = json.loads(self.config_path.read_text(encoding="utf-8"))
-                data = _deep_merge(DEFAULT_CONFIG, user if isinstance(user, dict) else {})
+                data = _deep_merge(copy.deepcopy(DEFAULT_CONFIG), user if isinstance(user, dict) else {})
             except Exception:
-                data = dict(DEFAULT_CONFIG)
+                data = copy.deepcopy(DEFAULT_CONFIG)
         # environment overrides
         if os.environ.get("AISB_HTTP_TOKEN"):
             data["http_token"] = os.environ["AISB_HTTP_TOKEN"]

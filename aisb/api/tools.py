@@ -246,14 +246,15 @@ def _system_info(ctx, a):
 
 @tool(
     "system.host", title="Host resources", group="system", mutating=False,
-    description="Return cgroup-aware host resources usable by aisb: effective CPU count/quota, effective memory (min of /proc/meminfo and cgroup limit), container runtime, cloud vendor hints, /dev/kvm and binder presence. Use this to adapt workloads on a Linux cloud host.",
+    description="Return cgroup-aware host resources usable by aisb (effective CPU/quota, effective memory, container, cloud hints, KVM/binder) plus the derived small/standard host profile and resource budget: active policy, heavy-backend lock holder, thread caps, nice value, emulator RAM/cores and Wine Xvfb screen.",
     schema=obj({}),
-    returns="host snapshot dict (see aisb/core/hostinfo.py)",
+    returns="host snapshot + budget (see aisb/core/hostinfo.py, aisb/core/budget.py)",
 )
 def _system_host(ctx, a):
+    from ..core.budget import budget_summary
     from ..core.hostinfo import host_info
 
-    return {"host": host_info()}
+    return {"host": host_info(), "budget": budget_summary(ctx)}
 
 
 @tool(

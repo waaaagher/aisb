@@ -50,8 +50,8 @@ class TestWineGui(TempHomeCase):
 
         shot = self.call("display.screenshot", {"sandbox_id": sid, "name": "gui.png"})
         self.assertGreater(shot["size"], 1000)
-        self.assertEqual(shot["width"], 1280)
-        self.assertEqual(shot["height"], 800)
+        # Standard hosts use 1280x800x24; small hosts use the 800x600x16 budget screen.
+        self.assertIn((shot["width"], shot["height"]), ((800, 600), (1280, 800)))
         with open(shot["path"], "rb") as f:
             head = f.read(8)
         self.assertEqual(head, b"\x89PNG\r\n\x1a\n")

@@ -41,11 +41,11 @@
 | **Linux** | `native` | 非特权命名空间（pid/ipc/uts/net）内执行命令，工作区绑定 | ✅ 命名空间执行、PID=1、超时杀进程组、网络开关、路径穿越拒绝 |
 | Linux | `rootfs` | chroot 进每沙箱独立 rootfs（busybox/Alpine/Debian），包安装到 chroot 内 | ✅ 真 chroot 执行 + DEB/tar.gz 安装、启动、升级、卸载 |
 | Linux | `docker` | 每沙箱持久容器，`docker exec/cp` | ⚠️ 代码路径存在，本机无可用镜像未实测 |
-| **Windows** | `wine` | 每沙箱私有 WINEPREFIX，静默安装 EXE/MSI/ZIP/BAT，控制台程序同步取输出，GUI 程序自动起 Xvfb 后分离运行 | ✅ 控制台 EXE、GUI MessageBox、截图、坐标点击关闭 |
+| **Windows** | `wine` | 每沙箱私有 WINEPREFIX，静默安装 EXE/MSI/ZIP/BAT，控制台程序同步取输出且不启 Xvfb，GUI 程序自动起按主机预算定规格的 Xvfb 后分离运行 | ✅ 控制台 EXE、GUI MessageBox、截图、坐标点击关闭 |
 | Windows | `qemu` | 完整 Windows 虚拟机（qcow2、快照模式、端口转发）生命周期骨架 | ⚠️ 仅生命周期骨架，需自备 Windows 镜像 |
 | Windows | `lite` | 暂存 + PE 静态分析（架构、GUI/控制台、安装器类型） | ✅ |
 | **Android** | `adb` | 通过 adb 向真机/模拟器安装 APK、启动、截图、输入、exec | ⚠️ 需安装 platform-tools 并连接设备（单元测试用 fake adb 覆盖命令链路） |
-| Android | `emulator` | 按需拉起 Android Emulator AVD（**无 KVM 时走 TCG 软件模拟**，guest 内存按宿主内存自动取 1024/1536/2048 MB，可复用已在线模拟器，`android.emulator_snapshot` 可从命名快照恢复），再经 adb 安装/启动/截图/输入；`sandbox.stop` 收进程 | ✅ 端到端流程（`pkg.install → launch → screenshot`）经用户在自备环境测试通过（2027-01-02）；开发机为 4 GB 无 KVM 容器，可复现边界为冷启动到 `boot_completed=1` 已实测、安装阶段受 4 GB 宿主内存限制（已加自动内存 1024 MB 与模拟器复用优化） |
+| Android | `emulator` | 按需拉起 Android Emulator AVD（**无 KVM 时走 TCG 软件模拟**，guest 内存按宿主自动取值并在 small 主机封顶 1024 MB / ≤2 vCPU，可复用已在线模拟器，`android.emulator_snapshot` 可从命名快照恢复），再经 adb 安装/启动/截图/输入；`sandbox.stop` 收进程 | ✅ 端到端流程（`pkg.install → launch → screenshot`）经用户在自备环境测试通过（2027-01-02）；开发机为 4 GB 无 KVM 容器，可复现边界为冷启动到 `boot_completed=1` 已实测、安装阶段受 4 GB 宿主内存限制（已加自动内存 1024 MB 与模拟器复用优化） |
 | Android | `waydroid` | Waydroid 容器会话（需 binder/ashmem 内核支持） | ⚠️ 需宿主机支持 |
 | Android | `redroid` | Docker + binderfs 的无人值守 Android 容器（adb over TCP） | ⚠️ 需 Docker 守护进程、binderfs、本地镜像 |
 | Android | `qemu` | Android-x86 / Bliss OS 镜像 + adb 端口转发（每轮重连 adb，`qemu_bin`/`accel`/`boot_timeout` 可配） | ⚠️ 需自备镜像，无 KVM 时很慢；云主机上推荐用上面的 `emulator` |
@@ -57,6 +57,8 @@
 | 纯血鸿蒙 | `lite` | 暂存 + 纯 Python 解析 HAP（`module.json`/`pack.info`：bundleName、版本、API、abilities、permissions、ABIs、`$string:` 应用名、图标提取） | ✅ |
 
 > **一句话选型**：任何 Linux 机器上开箱即用 `linux/native`、`linux/rootfs`、`windows/wine`、`kylin/native`、`android/lite`、`harmony/lite`、`windows/lite`；想要真实 Android 执行，**没有 KVM 的云主机用 `android/emulator`**（`scripts/setup_android_host.sh` 一条命令装好 emulator + 镜像 + AVD），有 binder 的宿主用 `waydroid` / `redroid`，有设备用 `adb`；麒麟二进制/RPM 用 `kylin/native`（宿主 glibc 兼容）或 `kylin/rootfs`；纯血鸿蒙 HAP 需要一台能被 `hdc list targets` 看到的鸿蒙设备（否则只能 `lite` 分析）。`aisb doctor` 会逐后端告诉你为什么不可用、该装什么。
+>
+> **2 vCPU / 4 GB 小主机**：v0.4.0 起 `system.host` / `doctor` 会给出 `small` profile 与预算策略——重后端（Android Emulator / Android QEMU / Waydroid / Windows QEMU）同一时间只允许一个存活实例（冲突返回 `E_BUSY`），沙箱命令自动带线程上限与 `nice`，Wine 控制台不启 Xvfb、GUI 用 `800x600x16`，模拟器 guest 内存封顶 1024 MB、vCPU ≤2。详见 [`docs/RESOURCE_BUDGET.md`](docs/RESOURCE_BUDGET.md)。
 
 ## 快速开始
 
@@ -104,7 +106,7 @@ aisb serve --port 8787              # HTTP JSON + OpenAPI + 浏览器概览页
 }
 ```
 
-MCP 服务器提供：59 个工具、资源（`aisb://manifest`、`aisb://source/tree`、`aisb://readme`、`aisb://prompts/quickstart`）与资源模板（`aisb://source/{path}`），以及两个提示词（`aisb-quickstart`、`aisb-install-pasted-package`）。协议版本兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`。
+MCP 服务器提供：64 个工具、资源（`aisb://manifest`、`aisb://source/tree`、`aisb://readme`、`aisb://prompts/quickstart`）与资源模板（`aisb://source/{path}`），以及两个提示词（`aisb-quickstart`、`aisb-install-pasted-package`）。协议版本兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`。
 
 **HTTP JSON**：
 
@@ -213,6 +215,7 @@ AISB_HOME (默认 ~/.aisb)
 | [`docs/WINDOWS.md`](docs/WINDOWS.md) | Wine 前缀、安装器、GUI 自动化、QEMU 虚拟机、常见问题 |
 | [`docs/MEMORY.md`](docs/MEMORY.md) | 记忆模型、混合检索原理、预算、导出格式、调优 |
 | [`docs/NETWORKING.md`](docs/NETWORKING.md) | 联网组件（本地 HTTP/CONNECT 代理、`net.fetch`、各运行时访问宿主的端点）与 cgroup 感知的 Linux 云主机适配 |
+| [`docs/RESOURCE_BUDGET.md`](docs/RESOURCE_BUDGET.md) | 主机分级（small/standard）、重后端单实例锁（`E_BUSY`）、线程上限/nice、Android Emulator 与 Wine/Xvfb 调优及实测边界 |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | 信任模型、边界、已知风险与加固清单 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 开发、测试、提交规范、新增后端的步骤 |
 | [`skills/aisb/SKILL.md`](skills/aisb/SKILL.md) | 给 Agent 的即用技能说明（可直接放进 skills 目录） |

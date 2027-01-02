@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aisb"
-version = "0.3.0"
+version = "0.4.0"
 description = "AI-native multi-OS sandbox: run Android, Windows and Linux apps inside a Linux sandbox, with every capability exposed to AI."
 readme = "README.md"
 requires-python = ">=3.10"

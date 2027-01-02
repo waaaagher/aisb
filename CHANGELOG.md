@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.4.0 (2027-01-02)
+
+### 主机分级预算（`aisb/core/budget.py`）
+- 新增主机分级：`host_profile()` 基于 cgroup 感知的有效资源把宿主分为 `small`（有效 vCPU ≤ 2 **或** 有效内存 ≤ 4608 MB）与 `standard`，并给出命中原因 `reasons` 与只读兼容层探测 `compat`（`proot` / `bwrap` / `qemu-x86_64` / `qemu-aarch64`）；检测结果进程内缓存，`system.host` / `sandbox.exec` 热路径保持亚毫秒级。
+- 配置新增 `budget` 段：`enabled / only_small / profile_override / single_heavy / nice / nice_value / thread_cap / thread_env / wine_xvfb_screen`；`wine` 段新增 `xvfb_screen`。默认仅 `small` 主机自动启用，可通过 `profile_override` 复现测试或强制策略。
+- `system.host` 返回新增 `budget` 字段（`active / profile / single_heavy / heavy_backends / heavy / nice / thread_env / emulator / wine`）；`system.doctor` 新增 `host.profile` 与顶层 `budget`，`notes` 增加说明；原有工具数量与字段保持兼容（仍为 64 个工具）。
+- 沙箱命令预算：`linux/native`、`linux/rootfs`、`linux/docker`、`windows/wine` 子进程默认注入 `OMP_NUM_THREADS / OPENBLAS_NUM_THREADS / MKL_NUM_THREADS / NUMEXPR_NUM_THREADS=1`（用户显式 `env` 优先、`budget.thread_cap=false` 可关）；`linux/native`、`linux/rootfs`、`linux/docker`、`android/emulator`、`android/qemu`、`windows/qemu` 命令加 `nice -n 10`（可配/可关）。
+
+### 重后端单实例锁
+- 新增持久化准入锁（`AISB_HOME/run/heavy.json` + `heavy.lock` flock）：`android/emulator`、`android/qemu`、`android/waydroid`、`windows/qemu` 在小主机上同一 `AISB_HOME` 同时只允许一个存活实例；第二个实例启动/安装/启动 Waydroid 时返回 `E_BUSY`（409）并给出持有沙箱与释放提示。
+- 启动后记录 `child_pid`，即使创建它的 CLI 进程退出仍以子进程存活为准；死进程或超过 120s 宽限期的启动中记录自动清理；`sandbox.stop` / `sandbox.delete`（`cleanup`）杀进程组并幂等释放，Popen 失败也释放；`android/emulator` 复用已在线模拟器不申请新锁。
+- 所有重后端启动改为 `with open(log)` 关闭父进程日志句柄，修复句柄泄漏。
+
+### Android Emulator / Windows QEMU 调优
+- Android Emulator 预算：small 主机 guest 内存上限 `min(1024, 有效内存×25%)`（128 MB 向上取整、最低 512 MB）、vCPU 上限 2，启动 argv 由纯函数 `_build_emulator_argv` 组装（包含 `nice` 前缀、代理、快照参数、额外 flags）；模拟器环境注入线程上限；`doctor.android.backends[emulator]` 新增 `budget{profile,active,capped_memory,capped_cores,nice}`，`memory_mb/cores` 为预算后的实际值；沙箱 `config` 记录 `emulator_budget`。Android QEMU 同样受内存/核数/`nice`/锁约束。
+- Windows QEMU：启动前申请重后端锁，small 主机默认 `-m 4096 -smp 2` 压到 `-m ≤ 1024 -smp ≤ 2` 并加 `nice`，实际值写入沙箱 `config` 并在 `sandbox.start` 返回；`cleanup` 停止 VM 并释放锁；无 qcow2 镜像时仍明确拒绝。
+
+### Wine / Xvfb 调优
+- 控制台 Wine 程序不再启动 Xvfb：`sandbox.exec`（`wine cmd /c`）、控制台 `pkg.launch`、静默 MSI 安装不包 `xvfb-run`；GUI 程序、EXE 安装器/卸载器与 `wineboot -i` 才使用虚拟 X 显示。
+- Xvfb 降规格：small 主机 `xvfb-run` 与 `DisplayManager` 默认屏幕为 `800x600x16`（standard 仍为 `1280x800x24`），`xvfb-run` 追加 `-nolisten tcp`；支持 `wine.xvfb_screen` 显式覆盖；`WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d;winedbg.exe=d` 禁用菜单构建器与 Wine 调试器。
+
+### 修复
+- `Config._load()` 改为深拷贝默认配置：此前浅拷贝会让 `Config.set()` 修改嵌套默认段（如 `budget`、`network`）污染同进程后续 `Config` 实例。
+
+### 测试与实测
+- 新增 `tests/test_budget.py`（11 个用例）：主机分级/覆盖开关、线程环境变量与 `nice`、模拟器预算与 argv、`system.host`/`doctor` 预算字段、重后端锁冲突/陈旧恢复/释放、外部会话锁（Waydroid）、假 QEMU 的 `start → 重复 start 复用 → E_BUSY → stop → 再 start` 公开工具链路、Wine `_xvfb_prefix`/`_env` 断言。
+- 本地（2 vCPU / 4032 MB，无 Wine / 无 Android SDK / 无 KVM）：`python3 -m unittest discover -s tests -t .` 为 **96 tests OK（skipped=5）**；`/usr/bin/python3.10` 与 `/opt/python3.12/bin/python3.12` 复跑同样 96 OK（skipped=5）；`bash scripts/smoke.sh` 通过。
+- 本地热路径基准（15 次中位数，`doctor` 5 次；v0.3.0 → v0.4.0）：`system.host` 0.35 → 0.45 ms、`system.doctor` 46.9 → 48.3 ms、`sandbox.exec echo` 10.5 → 14.7 ms（+4.3 ms 来自 `nice` 额外一次 exec，`budget.nice=false` 可关闭）。
+- 能力边界：本机没有 Wine、Android SDK emulator/AVD、真实 Windows qcow2，因此 Wine 真机行为需由 CI 的 `wine64 + xvfb` 作业验证，Android Emulator 真实冷启动耗时/内存曲线与 1 核 vs 2 核 TCG 对比、Windows QEMU 真实 VM 启动均未在本地实测；重后端锁仅覆盖单个 `AISB_HOME`，不是跨主机/集群分布式锁；预算策略只做进程级限控与参数选型，不创建 cgroup、不承诺硬性内存隔离。P1（`proot` 自动回退、`qemu-user`、快照预热、持久 shell、`system.metrics`）未实现，UEFI/GPU 固件修改明确不做。详见 `docs/RESOURCE_BUDGET.md`。
+
 ## v0.3.0 (2027-01-02)
 
 ### 速度优化

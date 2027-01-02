@@ -59,6 +59,16 @@ class DisplayManager:
         w = int(width or cfg_disp.get("width", 1280))
         h = int(height or cfg_disp.get("height", 800))
         depth = int(cfg_disp.get("depth", 24))
+        if width is None and height is None:
+            try:
+                from ..core.budget import budget_active, wine_xvfb_screen
+
+                if budget_active(self.ctx):
+                    parts = wine_xvfb_screen(self.ctx).lower().split("x")
+                    if len(parts) == 3:
+                        w, h, depth = (int(x) for x in parts)
+            except Exception:
+                pass
         num = None
         for cand in range(90, 140):
             if not os.path.exists(f"/tmp/.X11-unix/X{cand}"):

@@ -47,7 +47,7 @@ AISB_HOME/sandboxes/<sid>/
 └── cache/ config/ data/ # XDG 重定向，避免污染宿主 ~/.wine
 ```
 
-环境变量（`WindowsRuntime._env`）：`WINEPREFIX=<sandbox>/wineprefix`、`WINEARCH=win64`、`WINEDEBUG=-all`、`WINEDLLOVERRIDES=mscoree,mshtml=`、`LANG/LC_ALL=C.UTF-8`、`XDG_*_HOME` 指向沙箱目录；**刻意不设置 `TMPDIR`/`TMP`/`TEMP`**——Wine 9 的 `wineboot` 在 `TMPDIR` 指向自定义目录时会以 `free(): invalid pointer` 崩溃（本仓库踩过的坑，已在代码注释标注）。
+环境变量（`WindowsRuntime._env`）：`WINEPREFIX=<sandbox>/wineprefix`、`WINEARCH=win64`、`WINEDEBUG=-all`、`WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d;winedbg.exe=d`、`LANG/LC_ALL=C.UTF-8`、`XDG_*_HOME` 指向沙箱目录；**刻意不设置 `TMPDIR`/`TMP`/`TEMP`**——Wine 9 的 `wineboot` 在 `TMPDIR` 指向自定义目录时会以 `free(): invalid pointer` 崩溃（本仓库踩过的坑，已在代码注释标注）。
 
 > `winecfg` 默认不会自动运行。需要改 Wine 配置时可在宿主执行 `WINEPREFIX=~/.aisb/sandboxes/<sid>/wineprefix winecfg`（需要 `DISPLAY` 或 `xvfb-run`）。
 
@@ -90,7 +90,7 @@ AISB_HOME/sandboxes/<sid>/
 
 ## GUI 自动化（Xvfb + 截图 + 输入）
 
-Wine GUI 程序需要一个 X 显示。`DisplayManager`（`aisb/runtimes/display.py`）为每个沙箱管理一个 **Xvfb**（默认 1280×800×24，取 `config.display` 或全局 `display.width/height/depth`），显示号从 `:90` 起自动选空闲的，状态写入沙箱 `config.display`。
+Wine GUI 程序需要一个 X 显示；**控制台程序（`sandbox.exec` 的 `wine cmd /c`、控制台 `pkg.launch`、静默 MSI 安装）不再包 `xvfb-run`**，只有 GUI 程序、EXE 安装器/卸载器和 `wineboot -i` 使用虚拟 X 显示。`DisplayManager`（`aisb/runtimes/display.py`）为每个沙箱管理一个 **Xvfb**（standard 主机默认 1280×800×24；small 主机即 ≤2 vCPU 或 ≤4.5 GB 内存时默认 `800×600×16`；取 `config.display` 或 `display.start` 参数覆盖），显示号从 `:90` 起自动选空闲的，状态写入沙箱 `config.display`。回退用的 `xvfb-run` 使用同样的按主机预算选择的屏幕规格并追加 `-nolisten tcp`；`wine.xvfb_screen` 可显式指定（例如 `"1024x768x16"`），`wine.use_xvfb=false` 关闭 `xvfb-run` 包装。详见 [`RESOURCE_BUDGET.md`](RESOURCE_BUDGET.md)。
 
 | 工具 | 说明 |
 | --- | --- |
@@ -156,6 +156,7 @@ qemu-system-x86_64 [-enable-kvm|-accel tcg] -m 4096 -smp 2 -snapshot \
 
 - 返回 `pid`、`rdp: "127.0.0.1:13389"`；用任意 RDP 客户端（或 `xfreerdp`）连进去。
 - `-snapshot` 模式下磁盘写入在关机后丢弃；需要持久化请改镜像或自行去掉该参数。
-- `sandbox.stop` 向进程组发 SIGTERM 并清空 `qemu_pid`。
+- `sandbox.stop` 向进程组发 SIGTERM 并清空 `qemu_pid`；`sandbox.delete` 经 `cleanup` 同样停止 VM 并释放重后端锁。
+- small 主机预算生效时，Windows QEMU 属于重后端：同一 `AISB_HOME` 同时只允许一个存活实例（第二个 `sandbox.start` 返回 `E_BUSY`），默认 `-m 4096 -smp 2` 会被压到 `-m ≤ 1024 -smp ≤ 2` 并加 `nice -n 10`，实际值写入沙箱 `config.memory_mb / cores / qemu_budget` 并由 `sandbox.start` 返回；详见 [`RESOURCE_BUDGET.md`](RESOURCE_BUDGET.md)。
 - `pkg.install` 在此后端返回 `E_RUNTIME_UNAVAILABLE`，提示改用 Wine 或走 RDP 手工复制；这是有意为之，避免假装安装成功。
 - Windows 镜像需自备并已启用 RDP、设置好账户；aisb 不下载、不激活 Windows。
