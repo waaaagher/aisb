@@ -337,10 +337,10 @@ def _system_config(ctx, a):
 # ===========================================================================
 @tool(
     "sandbox.create", title="Create sandbox", group="sandbox", mutating=True,
-    description="Create a sandbox for runtime 'linux' (backends: native, rootfs, docker), 'windows' (wine, qemu, lite) or 'android' (adb, waydroid, redroid, qemu, lite). Backend defaults to the best available; 'lite' always works and stages packages without executing them. Returns the sandbox object with id.",
+    description="Create a sandbox for runtime 'linux' (native, rootfs, docker), 'windows' (wine, qemu, lite), 'android' (adb, emulator, waydroid, redroid, qemu, lite), 'kylin' (银河麒麟/openKylin: rootfs, native, lite) or 'harmony' (纯血鸿蒙 HarmonyOS NEXT: hdc, lite). Backend defaults to the best available; 'lite' always works and stages packages without executing them. Returns the sandbox object with id.",
     schema=obj(
         {
-            "runtime": S("string", enum=["linux", "windows", "android"], description="Guest OS to run."),
+            "runtime": S("string", enum=["linux", "windows", "android", "kylin", "harmony"], description="Guest OS to run: linux | windows | android | kylin (银河麒麟) | harmony (纯血鸿蒙)."),
             "name": S("string", maxLength=64, description="Human-friendly unique-ish name."),
             "backend": S("string", description="Backend name, or 'auto' (default) for the best available."),
             "rootfs": S("string", description="linux/rootfs only: host path to a rootfs directory containing /bin/sh."),

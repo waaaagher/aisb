@@ -5,7 +5,7 @@ description: 在 Linux 云主机上用 aisb 运行 Linux / Windows(Wine) / Andro
 
 # aisb — AI 原生多系统沙箱
 
-`aisb` 部署在 Linux 主机上，向下调用 Linux 命名空间/chroot/Docker、Wine/QEMU、adb/waydroid/redroid；向上通过 **MCP（`aisb mcp`）**、**HTTP（`aisb serve`）** 或 **CLI（`aisb ...`）** 暴露 59 个 JSON 工具。所有源码对你开放：`system.read_source` / `aisb source <path>` 可直接读实现。
+`aisb` 部署在 Linux 主机上，向下调用 Linux 命名空间/chroot/Docker、Wine/QEMU、adb/emulator/waydroid/redroid、hdc（纯血鸿蒙）与麒麟 rootfs；向上通过 **MCP（`aisb mcp`）**、**HTTP（`aisb serve`）** 或 **CLI（`aisb ...`）** 暴露 59 个 JSON 工具。所有源码对你开放：`system.read_source` / `aisb source <path>` 可直接读实现。
 
 ## 第一步（每次都做）
 
@@ -18,7 +18,7 @@ description: 在 Linux 云主机上用 aisb 运行 Linux / Windows(Wine) / Andro
 ### 1. 创建/复用沙箱
 
 ```json
-{"tool":"sandbox.create","arguments":{"runtime":"linux"}}          // 或 "windows" / "android"
+{"tool":"sandbox.create","arguments":{"runtime":"linux"}}          // 或 "windows" / "android" / "kylin" / "harmony"
 {"tool":"sandbox.create","arguments":{"runtime":"android","backend":"lite"}}
 ```
 
@@ -104,7 +104,7 @@ aisb serve --port 8787               # HTTP JSON API
 ## 硬规则
 
 1. **先看 `runnable` 与 `hint`**。`lite` 后端装包成功 ≠ 能运行；不要把“已暂存/已分析”说成“已运行”。
-2. **行不通就换后端或换路径**：`windows/wine` 不可用时可试 `lite` 做静态分析；`android/lite` 不可用时检查 `system.doctor` 的 `adb`/`waydroid`/`redroid`/`qemu` 提示，而不是反复重试同一失败调用。
+2. **行不通就换后端或换路径**：`windows/wine` 不可用时可试 `lite` 做静态分析；`android/lite` 不可用时检查 `system.doctor` 的 `adb`/`emulator`/`waydroid`/`redroid`/`qemu` 提示（无 KVM 云主机用 `emulator` 或 `scripts/setup_android_host.sh`），而不是反复重试同一失败调用。
 3. **不要暴力重试**：同一参数失败两次就停下来读错误、读源码（`system.read_source`）、或询问用户。
 4. **大包不要整段 base64 塞进对话**：让用户给路径/URL，或先 `sandbox.fs_write` 写入再 `pkg.install`。小包（< 几 MB）可直接 `pkg.install_b64`。
 5. **不要删除用户数据**：`sandbox.delete` 需要 `force` 才能删含包的沙箱；快照是恢复手段，重要操作前先 `snapshot_create`。

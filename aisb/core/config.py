@@ -37,7 +37,27 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "waydroid": None,
         "redroid_image": "redroid/redroid:13.0.0_64only-latest",
         "avd_image": None,
-        "boot_timeout": 240,
+        "qemu_bin": None,
+        "accel": "auto",
+        "boot_timeout": 600,
+        "install_timeout": 900,
+        # Android Emulator backend: works without /dev/kvm via TCG software emulation
+        "emulator": None,
+        "emulator_avd": None,
+        "emulator_avd_home": None,
+        "emulator_sdk_root": None,
+        "emulator_memory_mb": None,  # auto: 2048 (>=7 GB host) / 1536 (>=5 GB) / 1024
+        "emulator_cores": 2,
+        "emulator_gpu": "swiftshader_indirect",
+        "emulator_flags": [],
+        "emulator_snapshot": None,
+    },
+    "harmony": {
+        "hdc": None,
+        "hdc_serial": None,
+    },
+    "kylin": {
+        "rootfs": None,
     },
     "windows": {
         "backend": "auto",
@@ -49,8 +69,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "display": {"width": 1280, "height": 800, "depth": 24},
     "memory": {"embedding_dim": 256, "default_budget_tokens": 1600},
     "policy": {
-        "allowed_runtimes": ["linux", "windows", "android"],
-        "allowed_package_formats": ["deb", "elf", "appimage", "tar.gz", "sh", "apk", "exe", "msi", "bat", "cmd", "zip"],
+        "allowed_runtimes": ["linux", "windows", "android", "kylin", "harmony"],
+        "allowed_package_formats": ["deb", "rpm", "elf", "appimage", "tar.gz", "tar.xz", "sh", "apk", "hap", "exe", "msi", "bat", "cmd", "zip"],
         "deny_paths": ["/etc/shadow", "/etc/gshadow", "/root/.ssh", "~/.aisb/config.json"],
         "max_snapshots_per_sandbox": 10,
     },

@@ -1,12 +1,13 @@
 # Android 运行时
 
-`android` 运行时把 APK 装进一个 Android 环境并启动、截图、注入输入。宿主是 Linux；Android 可以来自**已连接的设备/模拟器（adb）**、**waydroid 容器**、**redroid Docker 容器**或 **QEMU Android-x86 虚拟机**。这四者都不存在时，`lite` 后端仍能完整处理 APK（解析、安装记录、升级、回滚、卸载、图标提取），只是不能真正运行——它会明确返回 `runnable=false` 和可执行的 `hint`。
+`android` 运行时把 APK 装进一个 Android 环境并启动、截图、注入输入。宿主是 Linux；Android 可以来自**已连接的设备/模拟器（adb）**、**aisb 自动拉起的 Android Emulator AVD（emulator，无 KVM 也能用 TCG 软件模拟）**、**waydroid 容器**、**redroid Docker 容器**或 **QEMU Android-x86 虚拟机**。这些都不存在时，`lite` 后端仍能完整处理 APK（解析、安装记录、升级、回滚、卸载、图标提取），只是不能真正运行——它会明确返回 `runnable=false` 和可执行的 `hint`。
 
 先用 `aisb doctor` 或 `system.doctor` 看每个后端的实时状态与提示。
 
 | 后端 | 前置条件 | 真实执行 | 说明 |
 | --- | --- | --- | --- |
 | `adb` | platform-tools + 在线设备/模拟器 | ✅ | 最通用；也支持 `adb connect host:port` 连远端设备 |
+| `emulator` | Android SDK emulator + 一个 AVD（无需 KVM，TCG 可跑；无需 root） | ✅ | **无 /dev/kvm 的云主机首选**：aisb 按需冷启动 AVD，再经 adb 安装/启动/截图；空闲时 `sandbox.stop` 收掉进程 |
 | `waydroid` | 宿主内核 binder/ashmem + waydroid + 系统镜像，会话已启动 | ✅ | 本机容器，启动快；需要 root 完成初始化 |
 | `redroid` | Docker 守护进程 + binderfs + 本地镜像 | ✅ | 纯 Docker 的 Android 容器，adb over TCP |
 | `qemu` | `qemu-system-x86_64` + Android-x86 .qcow2 镜像 | ⚠️ 慢 | 无 KVM 时几乎不可用；有镜像才可用 |
@@ -21,7 +22,7 @@ aisb sb create --runtime android --backend adb --config '{"adb_serial":"emulator
 aisb sb create --runtime android --backend redroid --config '{"redroid_port":5556}'
 ```
 
-`auto` 的优先级：`adb`（有在线设备）→ `waydroid`（会话 RUNNING）→ `redroid`（Docker + binder + 镜像）→ `qemu`（可执行文件 + 镜像）→ `lite`。
+`auto` 的优先级：`adb`（有在线设备）→ `emulator`（emulator 可执行文件 + 已有 AVD）→ `waydroid`（会话 RUNNING）→ `redroid`（Docker + binder + 镜像）→ `qemu`（可执行文件 + 镜像）→ `lite`。
 
 ## 通用流程
 
@@ -94,8 +95,82 @@ adb devices                                        # 状态应为 device
 - `adb install failed: INSTALL_FAILED_NO_MATCHING_ABIS`：设备 ABI 与 APK 的 `meta.abis` 不匹配（例如 x86 模拟器装 arm64-only 包）。
 - `INSTALL_FAILED_OLDER_SDK`：APK `min_sdk` 高于设备 Android 版本。
 - 首次启动慢：`pkg.launch` 返回后等 1–3 秒再 `android.screenshot`。
+- 没有真机也没有 KVM：用上面的 `emulator` 后端（`scripts/setup_android_host.sh` 一条命令装好）。
 
-## 后端 2：waydroid
+## 后端 2：emulator（Android Emulator AVD，自动拉起，无 KVM 也能跑）
+
+这是**没有 /dev/kvm、没有 binder、没有 Docker、没有 root 的 Linux 云主机**上唯一能真正运行 APK 的路径：用官方 Android Emulator（QEMU 内核）的 **TCG 软件模拟** 模式冷启动一个 AVD，然后和 `adb` 后端一样走 `adb install / am start / screencap / input`。
+
+**一键准备宿主（无需 root）**
+
+```bash
+scripts/setup_android_host.sh                 # 默认 AVD 名 aisb30、AVD 目录 /tmp/aisb-avd
+# 或手动指定： scripts/setup_android_host.sh --avd-name mysdk --avd-dir /data/avd
+```
+
+脚本做四件事（每一步都幂等）：
+
+1. 找到或安装 Android SDK（默认 `~/android-sdk`）：`emulator`、`platform-tools`（adb）、`system-images;android-30;google_apis;x86_64`。缺 Java 时把 Temurin JRE 17 装到 `~/opt/jre17`（仅 sdkmanager/avdmanager 需要）。
+2. 在 **支持 POSIX 文件锁** 的目录（默认 `/tmp/aisb-avd`，ext4/tmpfs；不要放在 FUSE/网络盘上，否则模拟器报 `Failed to get "write" lock`）创建 AVD，并写入省资源的 `config.ini`：`hw.ramSize=1536`、`hw.cpu.ncore=2`、`540x960 @240dpi`、`dataPartition 1G`、`hw.gpu.mode=swiftshader_indirect`、关掉摄像头/GPS/传感器/SD 卡。
+3. 把 `android.adb / android.emulator / android.emulator_avd / android.emulator_avd_home / android.accel / android.boot_timeout` 写进 `~/.aisb/config.json`。
+4. 运行 `aisb doctor` 打印 android 各后端可用性。
+
+**为什么选 Google APIs 镜像而不是 default 镜像**
+
+`system-images;android-30;default;x86_64` 与 `android-33;google_apis;x86_64` 都不带 ARM 转译，装含 `lib/arm64-v8a/*.so` 的 APK 会失败：`INSTALL_FAILED_NO_MATCHING_ABIS`。`android-30;google_apis;x86_64`（r16 起）带 `libndk_translation`（`ro.product.cpu.abilist` 含 `arm64-v8a`），可以直接安装并运行含 arm64 native 库的 APK（如带 ONNX Runtime 的应用、Unity/铁锈战争类游戏）。
+
+**aisb 实际做什么**（`aisb/runtimes/android.py::_emulator_serial`）
+
+1. 若沙箱没有活着的 `emulator_pid`，在后台启动：
+
+```
+ANDROID_I_WANT_MY_TCG=yes ANDROID_SDK_ROOT=<sdk> ANDROID_AVD_HOME=<avd_dir> \
+  emulator -avd <name> -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+           -accel off -gpu swiftshader_indirect -memory 1536 -cores 2 [-port N] [emulator_flags…]
+```
+
+   没有 `/dev/kvm` 时**必须** `-accel off` 且环境变量 `ANDROID_I_WANT_MY_TCG=yes`，否则 emulator 直接退出（`Software CPU emulation (-accel off) is not supported ... set ANDROID_I_WANT_MY_TCG=yes`）。有 KVM 时自动用 `-accel on`（`android.accel=kvm|tcg|auto`）。
+2. `adb start-server`，每 4 秒轮询 `adb devices` 里 `emulator-<port>` 是否 `device`，再查 `getprop sys.boot_completed == 1`；超时由 `android.boot_timeout`（默认 **600** 秒，TCG 冷启动约 5–8 分钟）控制。进程中途退出会立刻报 `BackendError` 并指向日志 `<AISB_HOME>/logs/emulator_android_<sandbox_id>.log`。
+3. 把 `emulator_pid / emulator_port / avd_name / avd_home` 写进沙箱 config；`sandbox.stop` 向进程组发 SIGTERM。
+4. 之后所有安装/启动/截图/输入/exec 走与 `adb` 后端**同一套** `adb -s emulator-<port> …` 命令。
+
+**配置**
+
+```json
+{
+  "android": {
+    "emulator": "/home/user/android-sdk/emulator/emulator",
+    "emulator_sdk_root": "/home/user/android-sdk",
+    "emulator_avd": "aisb30",
+    "emulator_avd_home": "/tmp/aisb-avd",
+    "emulator_memory_mb": null,
+    "emulator_cores": 2,
+    "emulator_gpu": "swiftshader_indirect",
+    "accel": "auto",
+    "boot_timeout": 600
+  }
+}
+```
+
+沙箱级 `config.avd_name / avd_home / emulator_port / boot_timeout` 优先。未写配置时 aisb 也会自动在 `android.emulator / $ANDROID_SDK_ROOT/emulator/emulator / ~/android-sdk/emulator/emulator / PATH` 找 emulator，在 `$ANDROID_AVD_HOME / ~/.android/avd / ~/.config/.android/avd` 找第一个 `.avd`。
+
+**首次真机实测记录（无 KVM 容器，2 vCPU / 4 GB）**
+
+- `aisb doctor` 的 `emulator` 后端 `available=true, accel=tcg`，`auto` 选中它；
+- 冷启动到 `sys.boot_completed=1` 约 6 分钟，模拟器进程 RSS ≈ 2.1 GB；
+- 安装附件 APK（含 `arm64-v8a` native 库）→ `pkg.launch` → `android.screenshot` 全链路成功（见 CHANGELOG v0.2.0 与仓库 `docs/ANDROID.md` 本节）。
+
+**常见问题**
+
+- `Failed to get "write" lock`：AVD 在 FUSE/网络盘上，把 `emulator_avd_home` 换到 `/tmp` 或 ext4 盘。
+- `Software CPU emulation (-accel off) is not supported`：手动跑 emulator 时忘了 `ANDROID_I_WANT_MY_TCG=yes`（aisb 自动注入）。
+- 首次启动很慢 / 超时：TCG 是纯软件模拟，2 vCPU 冷启动 5–10 分钟正常；增大 `android.boot_timeout`。宿主重启后 `/tmp` 下的 AVD 会丢失，重跑 `scripts/setup_android_host.sh` 即可重建（同一镜像内容）。
+- `INSTALL_FAILED_NO_MATCHING_ABIS`：AVD 用的不是带 `libndk_translation` 的镜像（用 `system-images;android-30;google_apis;x86_64`），或者 APK 只有 32 位 ARM 库（`armeabi-v7a` 不在转译支持范围时改用 x86 镜像或真机）。
+- 内存不足 / 被 OOM：TCG 下模拟器 RSS 约为 guest 内存 + 1.2–1.8 GB；不要同时起多个 AVD。`emulator_memory_mb` 留空即按宿主内存自动取值（≥7 GB→2048、≥5 GB→1536、否则 1024），4 GB 宿主会自动用 1024 MB；也可显式设 `emulator_memory_mb: 1024`（更慢但不易被 OOM）。`aisb doctor` 的 `emulator` 条目会显示 `memory_mb` 与 `host_memory_mb`，便于确认实际取值。
+- 复用已有模拟器：拉起前会先检查 `emulator-<port>` 是否已 `device` 且 `sys.boot_completed=1`；已有则直接复用（沙箱配置写入 `emulator_reused=true`），不会重复启动第二个 AVD。
+- 快照：`android.emulator_snapshot` 传入命名快照后以 `-snapshot <name> -no-snapshot-save` 启动，可从已保存快照直接恢复跳过冷启动；保存快照用 `adb emu avd snapshot save <name>`（需宿主内存足够，建议 ≥8 GB 或先 `adb emu kill` 释放前先保存）。
+
+## 后端 3：waydroid
 
 适用于内核启用了 **binder** 与 **ashmem**（或 memfd）的 Linux 主机，通常在带 GUI 的 Ubuntu 上体验最好；云主机需要内核模块支持。
 
@@ -128,7 +203,7 @@ waydroid status                    # Session: RUNNING
 - 无 GUI 的云主机：若 waydroid 无法启动会话（依赖 SurfaceFlinger/GBM），请用 `redroid`（纯 Docker，无显示依赖）或 `adb` 连远端设备。
 - `waydroid app launch` 成功但黑屏：给 5–10 秒冷启动时间；`waydroid logcat` 排查。
 
-## 后端 3：redroid（Docker + binderfs）
+## 后端 4：redroid（Docker + binderfs）
 
 redroid 是跑在 Docker 里的 Android 容器，不要求宿主有 GPU/显示，但要求内核有 **binderfs**（`grep binder /proc/filesystems` 应有 `binder`）并且 Docker 可用。
 
@@ -173,7 +248,7 @@ docker run -d --privileged -p 127.0.0.1:5555:5555 redroid/redroid:13.0.0_64only-
 - 拉取镜像很慢/超时：先手动 `docker pull`，或换内部镜像仓库。
 - 端口冲突：给不同沙箱配不同 `redroid_port`。
 
-## 后端 4：QEMU（Android-x86 / Bliss OS）
+## 后端 5：QEMU（Android-x86 / Bliss OS）
 
 ```bash
 sudo apt-get install -y qemu-system-x86 qemu-utils
@@ -184,9 +259,12 @@ sudo apt-get install -y qemu-system-x86 qemu-utils
 {
   "android": {
     "avd_image": "/data/images/android-x86.qcow2",
-    "memory_mb": 4096,
+    "qemu_bin": "/home/user/opt/qemu/bin/qemu-system-x86_64",
+    "accel": "auto",
+    "memory_mb": 2048,
+    "smp": 2,
     "adb_port": 5555,
-    "boot_timeout": 240
+    "boot_timeout": 600
   }
 }
 ```
@@ -194,17 +272,17 @@ sudo apt-get install -y qemu-system-x86 qemu-utils
 **aisb 实际行为**：首次需要设备时启动
 
 ```
-qemu-system-x86_64 [-enable-kvm | -accel tcg] -m <memory_mb> -smp 2 -snapshot \
+qemu-system-x86_64 [-enable-kvm | -accel tcg,thread=multi] -m <memory_mb> -smp <smp> -snapshot \
   -drive file=<avd_image>,format=qcow2,if=virtio \
   -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:<adb_port>-:5555 \
   -display none -vga std
 ```
 
-随后 `adb connect 127.0.0.1:<adb_port>`，在 `boot_timeout` 内轮询 `sys.boot_completed=1`。`sandbox.stop` 会向 QEMU 进程组发 SIGTERM 并把 `qemu_pid` 清空。
+随后**每轮**都 `adb connect 127.0.0.1:<adb_port>`（Android-x86 启动中 adbd 会掉线，必须重连）并轮询 `sys.boot_completed=1`，直到 `boot_timeout`（默认 600 秒）；QEMU 进程中途退出会立即报错并指向日志。`sandbox.stop` 会向 QEMU 进程组发 SIGTERM 并把 `qemu_pid` 清空。`accel=auto` 时有 `/dev/kvm` 用 KVM，否则用 `tcg,thread=multi`。
 
-**注意**：没有 `/dev/kvm` 时纯 TCG 启动 Android-x86 通常需要数分钟甚至超时，不建议在无 KVM 的云主机上用于交互；仅适合离线验证。镜像需自行准备，aisb 不下载 Android 镜像。
+**注意**：没有 `/dev/kvm` 时纯 TCG 启动 Android-x86 需要数分钟，且 Android-x86 官方 ISO 发布页（SourceForge/OSDN）对云主机 IP 有 Cloudflare 拦截，云主机上更推荐上面的 **emulator** 后端（Google 的 dl.google.com 镜像可直接下载）。镜像需自行准备，aisb 不下载 Android 镜像。
 
-## 后端 5：lite（默认兜底）
+## 后端 6：lite（默认兜底）
 
 无需任何 Android 环境，`apt install` 都不用。适合：
 

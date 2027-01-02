@@ -1,12 +1,12 @@
 # ai-native-app-sandbox (aisb) — AI 原生的多系统应用沙箱
 
-> **在 Linux 云主机 / 云电脑里，为 AI 运行 Linux、Windows 与 Android 应用。**
+> **在 Linux 云主机 / 云电脑里，为 AI 运行 Linux、Windows、Android、银河麒麟与纯血鸿蒙应用。**
 > 每个能力都是一个带源码指针的 JSON 工具，AI 不需要任何前置知识就能完成安装、执行、截图、点击、卸载、回滚与记忆存取。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 
-`aisb`（AI Sandbox）是一个**零第三方依赖**（仅 Python 标准库 + SQLite）的沙箱运行时。它部署在一台 Linux 主机上，向下调用命名空间 / chroot / Docker / Wine / adb / waydroid / QEMU，向上只暴露一套自描述接口（MCP stdio、HTTP JSON、CLI 三种入口）和一份**完整公开的源码**。
+`aisb`（AI Sandbox）是一个**零第三方依赖**（仅 Python 标准库 + SQLite）的沙箱运行时。它部署在一台 Linux 主机上，向下调用命名空间 / chroot / Docker / Wine / adb / Android Emulator / waydroid / QEMU / hdc，向上只暴露一套自描述接口（MCP stdio、HTTP JSON、CLI 三种入口）和一份**完整公开的源码**。
 
 ```
                 AI Agent (Claude / GPT / 任意支持 MCP 或 HTTP 的模型)
@@ -23,9 +23,10 @@
 │  pkg.*     安装 / 升级 / 回滚 / 卸载 / 启动     android.*    截图 / 输入    │
 │  memory.*  写入 / 混合检索 / 上下文预算 / 导出                              │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ runtime 层        linux            windows               android          │
-│  backend      native/rootfs/docker  wine / qemu / lite   adb/waydroid/    │
-│                                                          redroid/qemu/lite│
+│ runtime 层   linux        windows          android            kylin (银河麒麟)  harmony (纯血鸿蒙) │
+│  backend   native/rootfs  wine / qemu /    adb / emulator /   rootfs / native / hdc / lite         │
+│            /docker        lite             waydroid / redroid lite                                │
+│                                            / qemu / lite                                         │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ storage 层   SQLite(WAL + FTS5 trigram) │ SHA-256 CAS blob │ tar.gz 快照   │
 └──────────────────────────────────────────────────────────────────────────┘
@@ -43,13 +44,19 @@
 | **Windows** | `wine` | 每沙箱私有 WINEPREFIX，静默安装 EXE/MSI/ZIP/BAT，控制台程序同步取输出，GUI 程序自动起 Xvfb 后分离运行 | ✅ 控制台 EXE、GUI MessageBox、截图、坐标点击关闭 |
 | Windows | `qemu` | 完整 Windows 虚拟机（qcow2、快照模式、端口转发）生命周期骨架 | ⚠️ 仅生命周期骨架，需自备 Windows 镜像 |
 | Windows | `lite` | 暂存 + PE 静态分析（架构、GUI/控制台、安装器类型） | ✅ |
-| **Android** | `adb` | 通过 adb 向真机/模拟器安装 APK、启动、截图、输入、exec | ⚠️ 需安装 platform-tools 并连接设备 |
+| **Android** | `adb` | 通过 adb 向真机/模拟器安装 APK、启动、截图、输入、exec | ⚠️ 需安装 platform-tools 并连接设备（单元测试用 fake adb 覆盖命令链路） |
+| Android | `emulator` | 按需拉起 Android Emulator AVD（**无 KVM 时走 TCG 软件模拟**，guest 内存按宿主内存自动取 1024/1536/2048 MB，可复用已在线模拟器，`android.emulator_snapshot` 可从命名快照恢复），再经 adb 安装/启动/截图/输入；`sandbox.stop` 收进程 | ✅ 端到端流程（`pkg.install → launch → screenshot`）经用户在自备环境测试通过（2027-01-02）；开发机为 4 GB 无 KVM 容器，可复现边界为冷启动到 `boot_completed=1` 已实测、安装阶段受 4 GB 宿主内存限制（已加自动内存 1024 MB 与模拟器复用优化） |
 | Android | `waydroid` | Waydroid 容器会话（需 binder/ashmem 内核支持） | ⚠️ 需宿主机支持 |
 | Android | `redroid` | Docker + binderfs 的无人值守 Android 容器（adb over TCP） | ⚠️ 需 Docker 守护进程、binderfs、本地镜像 |
-| Android | `qemu` | Android-x86 / Bliss OS 镜像 + adb 端口转发 | ⚠️ 需自备镜像，无 KVM 时很慢 |
+| Android | `qemu` | Android-x86 / Bliss OS 镜像 + adb 端口转发（每轮重连 adb，`qemu_bin`/`accel`/`boot_timeout` 可配） | ⚠️ 需自备镜像，无 KVM 时很慢；云主机上推荐用上面的 `emulator` |
 | Android | `lite` | 暂存 + 纯 Python 解析 APK（AXML、ARSC 资源标签解析、权限、ABI、DEX 数、启动 Activity） | ✅ 完整安装/升级/回滚/卸载/检查 |
+| **银河麒麟** | `rootfs` | chroot 进麒麟/openKylin rootfs（`/etc/os-release` 识别写入 `rootfs_os`），RPM 纯 Python 解包进 rootfs | ⚠️ 需自备麒麟 rootfs 与 root/用户命名空间（本机以 rootfs 夹具测过安装/卸载；chroot 执行在 root 环境测试跳过） |
+| 银河麒麟 | `native` | 麒麟构建的 ELF / RPM 载荷解到 `<sandbox>/root` 后在宿主 Linux 用户态执行 | ✅ 合成 RPM（gzip/cpio）真实解包、加可执行位、`pkg.launch` 执行并取 stdout、卸载清理 |
+| 银河麒麟 | `lite` | 暂存 + RPM/DEB/ELF 静态分析（纯 Python 读 RPM header + cpio，支持 gzip/xz/zstd，拒绝路径穿越） | ✅ |
+| **纯血鸿蒙** | `hdc` | 通过 `hdc` 向 HarmonyOS NEXT 真机/DevEco 模拟器安装 HAP、`aa start` 启动、`bm uninstall`、`snapshot_display` 截图、`uitest uiInput` 输入、`shell` | ⚠️ 代码路径 + fake hdc 命令链测试；无公开 x86 模拟器，真实执行需接鸿蒙设备 |
+| 纯血鸿蒙 | `lite` | 暂存 + 纯 Python 解析 HAP（`module.json`/`pack.info`：bundleName、版本、API、abilities、permissions、ABIs、`$string:` 应用名、图标提取） | ✅ |
 
-> **一句话选型**：任何 Linux 机器上开箱即用 `linux/native`、`linux/rootfs`、`windows/wine`、`android/lite`、`windows/lite`；想要真实 Android 执行，在支持 binder 的宿主上启用 `waydroid` / `redroid`，或有设备时用 `adb`。`aisb doctor` 会逐后端告诉你为什么不可用、该装什么。
+> **一句话选型**：任何 Linux 机器上开箱即用 `linux/native`、`linux/rootfs`、`windows/wine`、`kylin/native`、`android/lite`、`harmony/lite`、`windows/lite`；想要真实 Android 执行，**没有 KVM 的云主机用 `android/emulator`**（`scripts/setup_android_host.sh` 一条命令装好 emulator + 镜像 + AVD），有 binder 的宿主用 `waydroid` / `redroid`，有设备用 `adb`；麒麟二进制/RPM 用 `kylin/native`（宿主 glibc 兼容）或 `kylin/rootfs`；纯血鸿蒙 HAP 需要一台能被 `hdc list targets` 看到的鸿蒙设备（否则只能 `lite` 分析）。`aisb doctor` 会逐后端告诉你为什么不可用、该装什么。
 
 ## 快速开始
 
@@ -79,7 +86,7 @@ aisb mcp                            # MCP stdio（Claude Desktop / 任意 MCP �
 aisb serve --port 8787              # HTTP JSON + OpenAPI + 浏览器概览页
 ```
 
-完整演示脚本见 [`scripts/smoke.sh`](scripts/smoke.sh)。
+完整演示脚本见 [`scripts/smoke.sh`](scripts/smoke.sh)；无 KVM 云主机想跑真实 Android 应用，先执行 [`scripts/setup_android_host.sh`](scripts/setup_android_host.sh) 再 `aisb sb create --runtime android`（自动选中 `emulator` 后端）。
 
 ### 接入 AI 客户端
 
@@ -133,7 +140,7 @@ curl -s -X POST localhost:8787/ai/call -H 'content-type: application/json' \
 
 ## 安装包生命周期
 
-支持格式：`deb`、`elf`、`appimage`、`tar.gz`、`tar.xz`、`zip`、`sh`、`apk`、`exe`、`msi`、`bat`、`cmd`（`policy.allowed_package_formats` 可改）。
+支持格式：`deb`、`rpm`、`elf`、`appimage`、`tar.gz`、`tar.xz`、`zip`、`sh`、`apk`、`hap`、`exe`、`msi`、`bat`、`cmd`（`policy.allowed_package_formats` 可改；`rpm`/`hap` 的解析器都是纯 Python，不依赖 `rpm`/`hdc` 工具）。
 
 ```text
 ingest ──► blob (SHA-256 CAS) ──► analyze ──► install ──► launch
@@ -146,7 +153,7 @@ ingest ──► blob (SHA-256 CAS) ──► analyze ──► install ──�
 - **幂等**：同包同版本同内容重复安装不会重复落盘；同版本不同内容会报 `E_CONFLICT`；降级用 `pkg.upgrade` 会被 `E_VERSION` 拒绝（除非明确走 rollback）。
 - **自动回滚**：升级过程中任何一步失败，自动恢复到升级前的包记录与文件。
 - **直接粘贴**：`pkg.install_b64` 接受用户贴给 AI 的整段 base64（容忍换行、空白、`data:` URI、URL-safe 字符）。大包建议走 URL 或让 AI 分片写入文件再 `pkg.install` 路径。
-- **入口自动识别**：tar.gz 查 `bin/`、`usr/bin/`、可执行位；DEB 读 `control` 的 `Package/Version/Architecture/Depends` 与 `data.tar.*`；EXE 区分控制台/GUI 与 Inno/NSIS 安装器；APK 解析 `AndroidManifest.xml` 与 `resources.arsc`。
+- **入口自动识别**：tar.gz 查 `bin/`、`usr/bin/`、可执行位；DEB 读 `control` 的 `Package/Version/Architecture/Depends` 与 `data.tar.*`；RPM 读 header tags 与 cpio payload；EXE 区分控制台/GUI 与 Inno/NSIS 安装器；APK 解析 `AndroidManifest.xml` 与 `resources.arsc`；HAP 解析 `module.json`/`pack.info` 与 `$string:` 应用名、图标。
 
 ## AI 记忆库
 
@@ -200,7 +207,9 @@ AISB_HOME (默认 ~/.aisb)
 | --- | --- |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 分层架构、数据流、数据库 Schema、工具注册机制、快照格式 |
 | [`docs/AI_PROTOCOL.md`](docs/AI_PROTOCOL.md) | 统一信封、MCP/HTTP/CLI 入口、错误码、推荐工作流、提示词 |
-| [`docs/ANDROID.md`](docs/ANDROID.md) | adb / waydroid / redroid / QEMU / lite 各后端的宿主前置与排障 |
+| [`docs/ANDROID.md`](docs/ANDROID.md) | adb / **emulator（无 KVM 的 TCG 方案，含 `setup_android_host.sh`）** / waydroid / redroid / QEMU / lite 各后端的宿主前置与排障 |
+| [`docs/KYLIN.md`](docs/KYLIN.md) | 银河麒麟 / openKylin：rootfs / native / lite 后端、纯 Python RPM 解析与解包、能力边界 |
+| [`docs/HARMONY.md`](docs/HARMONY.md) | 纯血鸿蒙 HarmonyOS NEXT：hdc 后端（真机/DevEco 模拟器）、lite HAP 分析、为什么没有 x86 模拟器 |
 | [`docs/WINDOWS.md`](docs/WINDOWS.md) | Wine 前缀、安装器、GUI 自动化、QEMU 虚拟机、常见问题 |
 | [`docs/MEMORY.md`](docs/MEMORY.md) | 记忆模型、混合检索原理、预算、导出格式、调优 |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | 信任模型、边界、已知风险与加固清单 |
@@ -216,7 +225,7 @@ aisb doctor --json                             # （默认就是 JSON）逐后�
 cat ~/.aisb/config.json                        # 首次 init 后生成，可手改
 ```
 
-常改项：`http_token`、`isolate`、`windows.wine.binary`、`android.redroid_image`、`android.avd_image`、`windows.qcow2`、`policy.*`。`system.config` 返回脱敏后的生效配置。
+常改项：`http_token`、`isolate`、`windows.wine.binary`、`android.redroid_image`、`android.avd_image`、`android.emulator_avd`、`android.emulator_avd_home`、`android.emulator_memory_mb`（auto/1024/1536/2048）、`android.emulator_snapshot`、`android.boot_timeout`、`harmony.hdc`、`kylin.rootfs`、`windows.qcow2`、`policy.*`。`system.config` 返回脱敏后的生效配置。
 
 ## 环境变量
 
@@ -228,7 +237,9 @@ cat ~/.aisb/config.json                        # 首次 init 后生成，可手�
 
 ## 已知限制（请先读）
 
-- **Android 真机/容器执行**在本仓库的测试环境（无 KVM、无 binder、无 adb、无 Docker 镜像）中无法运行，因此 `adb` / `waydroid` / `redroid` / `qemu` 后端只完成了代码路径与能力探测，**未在 CI 中实测**；`lite` 后端（APK 解析、安装/升级/回滚/卸载/检查）是完整测试过的。
+- **Android 真实执行**：`emulator` 后端已在无 KVM / 无 binder / 无 Docker / 无 root 的云主机上实测到冷启动完成（`sys.boot_completed=1`），完整 `pkg.install → launch → screenshot` 流程经用户在自备环境实测通过（2027-01-02，见能力矩阵与 CHANGELOG v0.2.0）；4 GB 内存宿主请依赖自动 guest 内存（1024 MB）或显式 `android.emulator_memory_mb=1024` 避免宿主 OOM；`adb`/`waydroid`/`redroid`/`qemu` 在本机无设备/无 binder/无 Docker 镜像/无 Android-x86 镜像（SourceForge 下载被 Cloudflare 拦截），只做了代码路径与 fake 命令链测试，未在 CI 中实测。TCG 冷启动约 6–10 分钟、单实例约 2 GB 内存，不适合高并发。
+- **银河麒麟**：`kylin` 是用户态运行时（继承 `linux` 的命名空间/chroot），不含麒麟内核补丁、KYSEC 与 UKUI 桌面；`rootfs` 后端需自备麒麟 rootfs 与 root/用户命名空间，仓库只在 root 环境做 chroot 执行测试；RPM 解包不跑 `%post`、不写 RPM 数据库、不做依赖求解。
+- **纯血鸿蒙**：HarmonyOS NEXT 没有公开的 x86 容器/模拟器，`harmony` 在无鸿蒙设备时只能 `lite`（暂存 + HAP 分析）并明确返回 `runnable=false`；`hdc` 后端只在本机用 fake `hdc` 验证了命令链与返回解析。
 - **Windows QEMU 后端**目前只有虚拟机生命周期骨架，不包含自动化安装 Windows 或桌面交互；需要真实 Windows 应用请优先用 `wine`。
 - **Docker 后端**未在本机实测（daemon 存在但无法拉取镜像）。
 - 本地 hashing embedder 是**零依赖的语义近似**，不是神经网络嵌入；跨语言/强同义查询召回弱于真实 embedding 模型，但中文子串、关键词、短查询场景可靠。
@@ -241,4 +252,4 @@ cat ~/.aisb/config.json                        # 首次 init 后生成，可手�
 
 ## English overview
 
-`aisb` is an AI-native sandbox that runs **Linux, Windows and Android apps inside a Linux cloud host**. It exposes every capability as a self-describing JSON tool with source pointers (MCP stdio, HTTP JSON, CLI, full source readable by the agent), handles package lifecycle (`install → launch → upgrade → rollback → uninstall`) for APK/EXE/MSI/DEB/AppImage/tar.gz/zip/base64-pasted payloads, drives headless GUIs via Xvfb + screenshots + synthetic input, and ships a built-in AI memory store (SQLite FTS5 trigram + hashing-vector hybrid retrieval with token budgets and export/import). Zero third-party Python dependencies. MIT licensed.
+`aisb` is an AI-native sandbox that runs **Linux, Windows, Android, Kylin (银河麒麟) and HarmonyOS NEXT (纯血鸿蒙) apps inside a Linux cloud host** (Android works on KVM-less hosts through the on-demand Android Emulator backend in TCG mode). It exposes every capability as a self-describing JSON tool with source pointers (MCP stdio, HTTP JSON, CLI, full source readable by the agent), handles package lifecycle (`install → launch → upgrade → rollback → uninstall`) for APK/EXE/MSI/DEB/AppImage/tar.gz/zip/base64-pasted payloads, drives headless GUIs via Xvfb + screenshots + synthetic input, and ships a built-in AI memory store (SQLite FTS5 trigram + hashing-vector hybrid retrieval with token budgets and export/import). Zero third-party Python dependencies. MIT licensed.

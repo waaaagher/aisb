@@ -104,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
     sb = sub.add_parser("sb", help="sandbox lifecycle")
     sbs = sb.add_subparsers(dest="sb_cmd", required=True)
     c = sbs.add_parser("create", help="create a sandbox")
-    c.add_argument("--runtime", "-r", required=True, choices=["linux", "windows", "android"])
+    c.add_argument("--runtime", "-r", required=True, choices=["linux", "windows", "android", "kylin", "harmony"])
     c.add_argument("--name")
     c.add_argument("--backend", help="native|rootfs|docker|wine|qemu|adb|waydroid|redroid|qemu|lite|auto")
     c.add_argument("--rootfs", help="linux/rootfs: path to rootfs directory")

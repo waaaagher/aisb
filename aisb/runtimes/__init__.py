@@ -5,6 +5,8 @@ from typing import Dict, List
 
 from .android import AndroidRuntime
 from .base import BaseRuntime
+from .harmony import HarmonyRuntime
+from .kylin import KylinRuntime
 from .linux import LinuxRuntime
 from .windows import WindowsRuntime
 
@@ -12,6 +14,8 @@ _RUNTIMES: Dict[str, BaseRuntime] = {
     "linux": LinuxRuntime(),
     "windows": WindowsRuntime(),
     "android": AndroidRuntime(),
+    "kylin": KylinRuntime(),
+    "harmony": HarmonyRuntime(),
 }
 
 

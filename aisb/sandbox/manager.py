@@ -96,13 +96,13 @@ class SandboxManager:
         config: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         runtime = (runtime or self.ctx.cfg.get("default_runtime", "linux")).lower()
-        allowed = self.ctx.cfg.get("policy.allowed_runtimes") or ["linux", "windows", "android"]
+        allowed = self.ctx.cfg.get("policy.allowed_runtimes") or ["linux", "windows", "android", "kylin", "harmony"]
         if runtime not in allowed:
             raise InvalidInput(f"runtime {runtime!r} is not allowed by policy", code="E_POLICY_DENIED", hint=f"Allowed: {', '.join(allowed)}")
         try:
             rt = get_runtime(runtime)
         except KeyError as exc:
-            raise InvalidInput(str(exc), hint="Available runtimes: linux, windows, android")
+            raise InvalidInput(str(exc), hint="Available runtimes: linux, windows, android, kylin, harmony")
         backends = rt.backends(self.ctx)
         available = {b["name"]: b for b in backends}
         chosen = backend or rt.default_backend(self.ctx)

@@ -10,10 +10,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import apk as apk_analyzer
 from . import deb as deb_analyzer
+from . import hap as hap_analyzer
 from . import pe as pe_analyzer
+from . import rpm as rpm_analyzer
 
 FORMAT_EXTENSIONS = {
     "apk": ".apk",
+    "hap": ".hap",
     "exe": ".exe",
     "msi": ".msi",
     "deb": ".deb",
@@ -32,6 +35,8 @@ RUNTIME_FORMATS = {
     "linux": {"deb", "elf", "appimage", "tar.gz", "tar.xz", "zip", "sh"},
     "android": {"apk"},
     "windows": {"exe", "msi", "zip", "bat", "cmd"},
+    "harmony": {"hap"},
+    "kylin": {"rpm", "deb", "elf", "appimage", "tar.gz", "tar.xz", "zip", "sh"},
 }
 
 # Formats a runtime can actually execute (or stage for a real device).
@@ -40,6 +45,8 @@ FORMAT_HINTS = {
     "exe": "Windows PE binary: runs under the Wine backend, or is staged+analyzed when Wine is absent.",
     "msi": "Windows installer: runs through wine msiexec when Wine is present.",
     "deb": "Debian package: extracted into the sandbox rootfs and its /usr/bin entry becomes launchable.",
+    "rpm": "RPM package (Kylin/openKylin/Fedora): unpacked by the pure-Python RPM reader into the kylin sandbox payload.",
+    "hap": "HarmonyOS NEXT app pack: installed through hdc on a HarmonyOS NEXT device, or staged+analyzed in lite mode (no public x86 emulator exists).",
 }
 
 
@@ -59,6 +66,11 @@ def sniff_format(path: str, filename: Optional[str] = None) -> str:
                 names = set(zf.namelist())
             if "AndroidManifest.xml" in names:
                 return "apk"
+            # HarmonyOS NEXT HAP (Stage model): module.json + ets/modules.abc or pack.info
+            if "module.json" in names and ("pack.info" in names or any(n.endswith(".abc") for n in names) or ext == ".hap"):
+                return "hap"
+            if ext == ".hap" or (any(n.endswith(".hap") for n in names) and "pack.info" in names):
+                return "hap"
         except Exception:
             pass
         return "zip"
@@ -165,6 +177,28 @@ def analyze_package(path: str, fmt: str, filename: Optional[str] = None, size: i
                 entry=info.get("launch_activity"),
                 entry_type="android_activity",
                 meta=info,
+            )
+        elif fmt == "hap":
+            info = hap_analyzer.parse_hap(path, fname)
+            base.update(
+                name=info["package"],
+                version=info["version_name"],
+                arch=",".join(info["abis"]) if info["abis"] else "abc",
+                entry=info.get("launch_activity"),
+                entry_type="hap",
+                files=info.get("files_sample") or [],
+                meta=info,
+            )
+        elif fmt == "rpm":
+            info = rpm_analyzer.parse_rpm(path, fname)
+            base.update(
+                name=info["name"],
+                version=info["version"],
+                arch=info["arch"],
+                entry=info["entry"],
+                entry_type="rpm",
+                files=info["files"],
+                meta=info["meta"],
             )
         elif fmt == "exe":
             info = pe_analyzer.parse_pe(path, fname)

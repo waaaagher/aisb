@@ -188,7 +188,7 @@ def _workflows() -> List[Dict[str, Any]]:
             "goal": "Install and run a package the user pasted (base64 / file / URL)",
             "steps": [
                 "system.info or system.doctor (if you do not know the host's backends)",
-                "sandbox.list → reuse a sandbox of the right runtime, else sandbox.create {runtime: android|windows|linux}",
+                "sandbox.list → reuse a sandbox of the right runtime, else sandbox.create {runtime: android|windows|linux|kylin|harmony}",
                 "pkg.install_b64 {sandbox_id, data_b64, filename} (or pkg.install {sandbox_id, source})",
                 "read data.runnable / data.hint; if runnable, pkg.launch {sandbox_id, name}",
                 "for GUI apps: display.screenshot → decide → display.click / display.type / display.key → display.screenshot again",
@@ -206,7 +206,7 @@ def _workflows() -> List[Dict[str, Any]]:
         {
             "goal": "Run Android apps on this Linux cloud host",
             "steps": [
-                "system.doctor → look at runtimes.android.backends for an available backend (adb, waydroid, redroid, qemu)",
+                "system.doctor → look at runtimes.android.backends for an available backend (adb, emulator, waydroid, redroid, qemu)",
                 "If only lite is available: follow the backend's hint (docs/ANDROID.md), then sandbox.create {runtime:'android', backend:'<name>'}",
                 "pkg.install {sandbox_id, source:'app.apk'} → pkg.launch → android.screenshot / android.input",
             ],
@@ -220,6 +220,24 @@ def _workflows() -> List[Dict[str, Any]]:
                 "pkg.launch {sandbox_id, name} (GUI apps auto-start a virtual display) → display.screenshot/click/type/key",
             ],
             "notes": "Without Wine, backend lite stores + analyzes PE headers (x86/x64/arm64, GUI/console, .NET, installer heuristics) and returns runnable=false with the exact apt command in the hint.",
+        },
+        {
+            "goal": "Run 纯血鸿蒙 (HarmonyOS NEXT) HAP apps",
+            "steps": [
+                "system.doctor → runtimes.harmony.backends: hdc (a HarmonyOS NEXT device/DevEco emulator reachable via hdc) or lite",
+                "sandbox.create {runtime:'harmony', backend:'hdc', config:{hdc_serial:'<hdc list targets id>'}} — no public x86 emulator exists, so without a device use lite (stage + analysis)",
+                "pkg.install {sandbox_id, source:'entry.hap'} → pkg.launch (hdc: aa start) → android.screenshot / android.input on the same sandbox",
+            ],
+            "notes": "lite mode parses module.json/pack.info ($string: label resolution, abilities, permissions, ABIs, icon) and returns runnable=false with a hint; it never pretends to execute. See docs/HARMONY.md.",
+        },
+        {
+            "goal": "Run 银河麒麟 / openKylin RPM or ELF apps",
+            "steps": [
+                "system.doctor → runtimes.kylin.backends (rootfs with a Kylin rootfs, native host Linux userland, lite)",
+                "sandbox.create {runtime:'kylin', backend:'rootfs', rootfs:'/path/to/kylin-rootfs'} (faithful Kylin userland) or omit backend for native",
+                "pkg.install {sandbox_id, source:'app.rpm'} → pkg.launch {sandbox_id, name} (RPM payload is unpacked by the pure-Python reader; %post scripts are not run)",
+            ],
+            "notes": "kylin is a Linux userland runtime (glibc/systemd), not a VM: no Kylin kernel patches or UKUI desktop. config.rootfs_os records the detected PRETTY_NAME. See docs/KYLIN.md.",
         },
         {
             "goal": "Remember and recall across sessions",
@@ -256,7 +274,7 @@ def build_manifest(ctx: Any, include_source_map: bool = True) -> Dict[str, Any]:
     manifest: Dict[str, Any] = {
         "name": "aisb",
         "version": __version__,
-        "description": "AI-native multi-OS sandbox: Linux host runs Linux, Windows (Wine/QEMU) and Android (adb/waydroid/redroid/QEMU) guests; every capability is exposed as a self-described tool.",
+        "description": "AI-native multi-OS sandbox: Linux host runs Linux, Windows (Wine/QEMU), Android (adb/emulator/waydroid/redroid/QEMU), 银河麒麟 (rootfs/native) and 纯血鸿蒙 (hdc) guests; every capability is exposed as a self-described tool.",
         "generated_at": now_iso(),
         "license": "MIT",
         "entrypoints": {

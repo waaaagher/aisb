@@ -29,7 +29,7 @@ from . import analyzers
 from .analyzers import RUNTIME_FORMATS
 from ..runtimes import get_runtime
 
-RUNTIME_SUGGESTION = {"apk": "android", "exe": "windows", "msi": "windows", "bat": "windows", "cmd": "windows", "deb": "linux", "elf": "linux", "appimage": "linux", "tar.gz": "linux", "tar.xz": "linux", "sh": "linux"}
+RUNTIME_SUGGESTION = {"apk": "android", "hap": "harmony", "rpm": "kylin", "exe": "windows", "msi": "windows", "bat": "windows", "cmd": "windows", "deb": "linux", "elf": "linux", "appimage": "linux", "tar.gz": "linux", "tar.xz": "linux", "sh": "linux"}
 
 
 def _clean_name(name: str) -> str:

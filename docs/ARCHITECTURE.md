@@ -29,7 +29,9 @@ aisb/
 │   ├── proc.py      run_process：setsid、RLIMIT、超时杀进程组、head/tail 截断
 │   ├── linux.py     native / rootfs / docker
 │   ├── windows.py   wine / qemu / lite
-│   ├── android.py   adb / waydroid / redroid / qemu / lite
+│   ├── android.py   adb / emulator / waydroid / redroid / qemu / lite
+│   ├── kylin.py     rootfs / native / lite（银河麒麟 / openKylin，继承 LinuxRuntime）
+│   ├── harmony.py   hdc / lite（纯血鸿蒙 HarmonyOS NEXT）
 │   ├── display.py   Xvfb + import + xdotool + xwininfo
 │   └── __init__.py  get_runtime / all_runtimes
 ├── sandbox/
@@ -137,10 +139,16 @@ AISB_HOME/sandboxes/<sandbox_id>/
 | `windows/qemu` | 生命周期骨架（start/stop），`windows.qcow2` 指定镜像；未实现自动安装与桌面交互。 |
 | `windows/lite` | 只做暂存 + PE 静态分析。 |
 | `android/adb` | `adb install -r`、`am start`、`monkey`/`input`、`screencap`、`adb shell`。 |
+| `android/emulator` | 自动拉起 Android Emulator AVD（无 KVM 时 `ANDROID_I_WANT_MY_TCG=yes` + `-accel off` 走 TCG，`-no-window -no-snapshot -gpu swiftshader_indirect`），`adb start-server` 后轮询 `emulator-<port>` 的 `sys.boot_completed=1`（默认 `boot_timeout=600`），随后复用 adb 后端的安装/启动/截图/输入命令；`sandbox.stop` 杀进程组。 |
 | `android/waydroid` | `waydroid session start`、`waydroid app install`、`waydroid shell`、通过 `waydroid` 提供的 adb 通道截图/输入。 |
 | `android/redroid` | Docker 跑 redroid 镜像，`-v /dev/binderfs` 或 `--privileged` 绑定，adb 连接 `localhost:<port>`。镜像必须本地存在。 |
-| `android/qemu` | `qemu-system-x86_64` 引导 Android-x86 镜像并做 adb 端口转发，`boot_timeout` 秒内轮询 `adb devices`。 |
+| `android/qemu` | `qemu-system-x86_64`（`qemu_bin` 可配，`accel=auto|kvm|tcg`）引导 Android-x86 镜像并做 adb 端口转发，每轮 `adb connect` 重连并在 `boot_timeout` 内轮询 `sys.boot_completed`。 |
 | `android/lite` | 暂存 + `parse_apk` 静态分析；`runnable=false`，错误/提示会说明为什么不能执行以及怎么启用真后端。 |
+| `kylin/rootfs` | 继承 `linux/rootfs` 的命名空间 + chroot，rootfs 里是麒麟/openKylin 用户态；`prepare` 识别 `/etc/os-release`、`/etc/kylin-release` 等写入 `config.rootfs_os`；RPM 用纯 Python 解包器直接解到 rootfs 根。 |
+| `kylin/native` | 麒麟构建的 ELF / RPM 载荷解到 `<sandbox>/root` 后在宿主 Linux 用户态执行（glibc 兼容范围内）。 |
+| `kylin/lite` | 暂存 + RPM/DEB/ELF 静态分析（`analyzers/rpm.py` 纯 Python 读 RPM header + cpio/gzip/xz/zstd，拒绝路径穿越）。 |
+| `harmony/hdc` | `hdc list targets` 探测；`hdc -t <serial> install -r <hap>`、`shell aa start -a <ability> -b <bundle>`、`shell bm uninstall -n <bundle>`、`shell snapshot_display` + `file recv` 截图、`shell uitest uiInput …` 输入；无公开 x86 模拟器，需真机/DevEco 模拟器。 |
+| `harmony/lite` | 永远可用：暂存 HAP + `analyzers/hap.py` 解析 `module.json`/`pack.info`（bundleName、版本、API、abilities、permissions、ABIs、`$string:` 应用名解析、图标提取）；`runnable=false` 并给出 `hint`。 |
 
 ### 进程执行（`runtimes/proc.py`）
 

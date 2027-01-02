@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.2.0 (2027-01-01)
+
+### 新增运行时
+- **Android `emulator` 后端（无 KVM 云主机可用）**：aisb 按需拉起 Android Emulator AVD（无 `/dev/kvm` 时自动注入 `ANDROID_I_WANT_MY_TCG=yes` 并 `-accel off` 走 QEMU TCG，`-no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect`），`adb start-server` 后轮询 `emulator-<port>` 的 `sys.boot_completed=1`（`android.boot_timeout`，默认 600 s），随后复用 adb 后端的安装/启动/截图/输入/exec；`sandbox.stop` 杀进程组。`android.emulator / emulator_avd / emulator_avd_home / emulator_sdk_root / emulator_memory_mb / emulator_cores / emulator_gpu / emulator_flags / accel / boot_timeout` 可配，未配置时自动在 SDK 目录与 `~/.android/avd` 查找。`auto` 优先级变为 `adb → emulator → waydroid → redroid → qemu → lite`。
+- **`kylin` 运行时（银河麒麟 / openKylin）**：继承 `linux` 运行时，三种后端 —— `rootfs`（chroot 进麒麟 rootfs，`prepare` 读 `/etc/os-release`、`/etc/kylin-release`、`/etc/openkylin-release`、`/etc/kylin-version` 识别并把 `PRETTY_NAME` 写入 `config.rootfs_os`）、`native`（麒麟 ELF / RPM 载荷解到 `<sandbox>/root` 后在宿主用户态执行）、`lite`（暂存 + 分析）。新增纯 Python RPM 解析/解包器 `aisb/packages/analyzers/rpm.py`（RPM lead + signature/main header tags + newc cpio payload，支持 gzip/xz/zstd，拒绝 `..` 路径穿越与 symlink 逃逸，2 GiB 解包上限），并接入 `sniff_format`/`analyze_package`。
+- **`harmony` 运行时（纯血鸿蒙 HarmonyOS NEXT）**：`hdc` 后端（`hdc list targets` 探测；`hdc -t <serial> install -r <hap>`、`shell aa start -a <ability> -b <bundle>`、`shell bm uninstall -n <bundle>`、`shell snapshot_display -f …` + `file recv` 截图、`shell uitest uiInput click/swipe/inputText/keyEvent` 输入、`shell`）与 `lite` 后端（暂存 + 分析，明确 `runnable=false`，因为 HarmonyOS NEXT 无公开 x86 模拟器/容器）。新增纯 Python HAP 解析器 `aisb/packages/analyzers/hap.py`：读 `module.json`（以及 FA 旧模型的 `config.json`）与 `pack.info`，输出 bundleName、versionName/Code、min/target API、abilities、mainElement→`launch_activity`、permissions、deviceTypes、ABIs、native libs、`$string:` 应用名从 `resources/**/element/string.json` 解析、`$media:` 图标提取到沙箱 workspace（`icons/hap_icon.*`）。
+- **Android `qemu` 后端加固**：`android.qemu_bin / accel(auto|kvm|tcg) / smp / memory_mb / boot_timeout(默认 600)`；TCG 使用 `-accel tcg,thread=multi`；每轮循环 `adb connect` 重连（Android-x86 启动中 adbd 会掉线）；进程退出立即报错并指向日志。
+
+### 宿主准备脚本
+- `scripts/setup_android_host.sh`：无需 root 的 Android 宿主准备 —— 复用或下载 Android SDK（emulator / platform-tools / `system-images;android-30;google_apis;x86_64`，缺 Java 时装 Temurin JRE 17 到 `~/opt/jre17`）、在支持 POSIX 文件锁的目录（默认 `/tmp/aisb-avd`）创建并调优 AVD（1536 MB / 2 核 / 540×960@240dpi / swiftshader_indirect）、写入 `~/.aisb/config.json`、打印 `aisb doctor` 结果。Google APIs 镜像带 `libndk_translation`，可安装含 `arm64-v8a` native 库的 APK（default 镜像会 `INSTALL_FAILED_NO_MATCHING_ABIS`）。
+
+### 优化（2027-01-02）
+- **按宿主内存自动选择模拟器 guest 内存**：`android.emulator_memory_mb` 默认改为 `auto`（`None`）——宿主 ≥7 GB 取 2048 MB、≥5 GB 取 1536 MB、更小取 1024 MB，沙箱级 `memory_mb` 或显式 `emulator_memory_mb` 优先；`doctor` 的 `android.backends[emulator]` 新增 `memory_mb / host_memory_mb / snapshot` 字段，启动 argv 与沙箱配置记录实际取值。4 GB 宿主上默认不再把 2 GB guest 压进 4 GB 内存（此前是触发 OOM 的主要原因）。
+- **复用已在线模拟器**：`_emulator_serial` 在拉起新进程前先探测 `emulator-<port>` 是否已经 `device` 且 `sys.boot_completed=1`；若已有模拟器（另一个沙箱或 pid 记录丢失后残留）则直接复用并标记 `emulator_reused=true`，不再重复启一个 AVD 抢内存。
+- **实测状态更新**：用户在自备环境报告 `pkg.install → launch → screenshot` 端到端测试通过（2027-01-02）；本仓库开发机（4 GB / 无 KVM 容器）仍以“冷启动到 `boot_completed=1` 已实测、安装阶段受宿主 4 GB 内存限制未跑通”为可复现边界，建议 4 GB 宿主按上一条使用自动内存或显式设 `emulator_memory_mb=1024`。
+- 单元测试同步新增 `_suggest_emulator_memory` 阈值与 doctor 字段断言（`tests/test_harmony_kylin.py`，14 passed / 1 skipped）。
+
+### 本版实测状态（诚实边界）
+- **已验证**：`aisb doctor` 识别 `emulator` 后端（`available=true, accel=tcg`）；`scripts/setup_android_host.sh` 在无 root 的云主机上成功创建 AVD 并写入配置；`aisb sb create --runtime android` 自动选中 `emulator` 并由 aisb 拉起 TCG 模拟器；冷启动到 `sys.boot_completed=1` 多次实测成功（约 6–8 分钟，guest RAM 1024–2048 MB）；修复了 adb install 要求 `.apk` 后缀的问题（CAS blob 无后缀，现复制到 `blobs_stage/<name>.apk` 再安装）。
+- **尚未完成端到端**：`pkg.install` 在 TCG 模拟器上未跑通——当前 4 GB 内存宿主上模拟器 RSS 涨到约 3–3.5 GB，触发宿主 OOM/会话回收，安装阶段 `adb install` 报 `Failure calling service package` / `Can't find service: package`。更稳妥的路径是提高宿主内存（≥8 GB）或使用带 KVM 的宿主/真机；`snapshot` 配置（`android.emulator_snapshot`）与 `scripts/setup_android_host.sh` 已就绪但快照保存未在本机成功。
+- **单元测试**：新增 `tests/test_harmony_kylin.py` 覆盖 HAP/RPM 解析器（图标/应用名解析、路径穿越拒绝、坏包安全）、`harmony`（lite + fake hdc 命令链）、`kylin`（lite + native 真实执行 RPM 载荷 + rootfs 夹具）以及 Android `_stage_apk` 与 emulator 探测；`pytest` 结果 64 passed / 2 failed（Linux 网络隔离测试，宿主 `unshare --net` 行为导致，与本次改动无关）/ 5 skipped（含需 root 的 rootfs chroot）。
+- **未实测**：`android/adb` 真机、`waydroid`、`redroid`、`android/qemu`；`harmony/hdc` 仅 fake hdc；`kylin/rootfs` 的 chroot 执行需 root。
+
 ## v0.1.0 (2027-01-01)
 
 首个公开版本，MIT 许可。

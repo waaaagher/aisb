@@ -25,11 +25,144 @@ from .proc import run_process
 HOST_PATH = os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 
 
+def _sdk_roots(ctx: Any) -> List[str]:
+    acfg = ctx.cfg.get("android", {}) or {}
+    roots: List[str] = []
+    for v in (acfg.get("emulator_sdk_root"), os.environ.get("ANDROID_SDK_ROOT"), os.environ.get("ANDROID_HOME")):
+        if v:
+            roots.append(os.path.expanduser(str(v)))
+    roots += ["~/android-sdk", "~/Android/Sdk", "~/.local/share/aisb-android/sdk", "/opt/android-sdk"]
+    seen: List[str] = []
+    for r in roots:
+        r = os.path.abspath(r)
+        if r not in seen:
+            seen.append(r)
+    return seen
+
+
 def _which_adb(ctx: Any) -> Optional[str]:
     configured = (ctx.cfg.get("android", {}) or {}).get("adb")
-    if configured and os.access(configured, os.X_OK):
-        return configured
-    return shutil.which("adb")
+    if configured and os.access(os.path.expanduser(str(configured)), os.X_OK):
+        return os.path.expanduser(str(configured))
+    found = shutil.which("adb")
+    if found:
+        return found
+    cands = ["~/.local/share/aisb-android/platform-tools/adb", "~/android-platform-tools/platform-tools/adb"]
+    for root in _sdk_roots(ctx):
+        cands.append(os.path.join(root, "platform-tools", "adb"))
+    for c in cands:
+        c = os.path.expanduser(c)
+        if os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def _sdk_root_of_emulator(emu: str) -> Optional[str]:
+    # <sdk>/emulator/emulator -> <sdk>
+    d = os.path.dirname(os.path.dirname(os.path.abspath(emu)))
+    if os.path.isdir(os.path.join(d, "system-images")) or os.path.isdir(os.path.join(d, "platform-tools")):
+        return d
+    return None
+
+
+def _which_emulator(ctx: Any) -> Optional[str]:
+    configured = (ctx.cfg.get("android", {}) or {}).get("emulator")
+    if configured and os.access(os.path.expanduser(str(configured)), os.X_OK):
+        return os.path.expanduser(str(configured))
+    found = shutil.which("emulator")
+    if found:
+        return found
+    for root in _sdk_roots(ctx):
+        c = os.path.join(root, "emulator", "emulator")
+        if os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def _avd_config(ctx: Any, sb: Optional[Dict[str, Any]] = None) -> Optional[Tuple[str, str]]:
+    """Locate an existing AVD: returns (avd_name, avd_home) or None."""
+    acfg = ctx.cfg.get("android", {}) or {}
+    scfg = (sb or {}).get("config") or {}
+    homes: List[str] = []
+    for v in (scfg.get("avd_home"), acfg.get("emulator_avd_home"), os.environ.get("ANDROID_AVD_HOME"), "~/.android/avd", "~/.config/.android/avd"):
+        if v:
+            homes.append(os.path.abspath(os.path.expanduser(str(v))))
+    names: List[str] = []
+    for v in (scfg.get("avd_name"), acfg.get("emulator_avd")):
+        if v:
+            names.append(str(v))
+    avd_ini_home = os.path.expanduser("~/.config/.android/avd")
+    for name in names or [None]:
+        for home in homes:
+            if name:
+                if os.path.isfile(os.path.join(home, f"{name}.avd", "config.ini")):
+                    return name, home
+            elif os.path.isdir(home):
+                for entry in sorted(os.listdir(home)):
+                    if entry.endswith(".avd") and os.path.isfile(os.path.join(home, entry, "config.ini")):
+                        return entry[:-4], home
+    return None
+
+
+def _host_mem_mb() -> Optional[int]:
+    """Total host RAM in MiB from /proc/meminfo (None if unavailable)."""
+    try:
+        with open("/proc/meminfo", "r") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _suggest_emulator_memory() -> int:
+    """Pick a guest RAM size that leaves room for QEMU's own RSS on small hosts.
+
+    Under TCG the emulator's resident set reaches roughly guest RAM + 1.2-1.8 GB
+    (JIT buffers, swiftshader, QEMU state). On a 4 GB host a 2 GB guest pushes
+    the whole session into OOM, so default down to 1024 MB there.
+    """
+    total = _host_mem_mb()
+    if total is None:
+        return 1536
+    if total >= 7168:
+        return 2048
+    if total >= 5120:
+        return 1536
+    return 1024
+
+
+def _pid_alive(pid: Any) -> bool:
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        with open(f"/proc/{pid}/stat", "r") as f:
+            return f.read().split()[2] != "Z"
+    except OSError:
+        return True
+
+
+def _kill_group(pid: Any, sig: int = 15) -> None:
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return
+    try:
+        os.killpg(pid, sig)
+    except OSError:
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
 
 
 def _which_waydroid(ctx: Any) -> Optional[str]:
@@ -95,6 +228,32 @@ class AndroidRuntime(BaseRuntime):
                 "devices": devs,
                 "detail": "install/launch on a connected Android device or emulator via adb",
                 "hint": None if (adb and ready) else ("Install platform-tools and connect a device/emulator (`adb connect host:5555`)." if adb else "Install Android platform-tools (adb); see docs/ANDROID.md."),
+            }
+        )
+        emu = _which_emulator(ctx)
+        avd = _avd_config(ctx)
+        emu_ver = None
+        if emu:
+            try:
+                emu_ver = subprocess.run([emu, "-version"], capture_output=True, text=True, timeout=8).stdout.splitlines()[0][:120]
+            except Exception:
+                emu_ver = "emulator"
+        has_kvm = os.path.exists("/dev/kvm")
+        acfg = ctx.cfg.get("android", {}) or {}
+        emu_mem = int(acfg.get("emulator_memory_mb") or _suggest_emulator_memory())
+        host_mem = _host_mem_mb()
+        out.append(
+            {
+                "name": "emulator",
+                "available": bool(emu and avd),
+                "version": emu_ver,
+                "avd": avd[0] if avd else None,
+                "accel": "kvm" if has_kvm else "tcg",
+                "memory_mb": emu_mem,
+                "host_memory_mb": host_mem,
+                "snapshot": acfg.get("emulator_snapshot"),
+                "detail": "Android Emulator AVD started on demand via adb " + ("(KVM)" if has_kvm else "(TCG software emulation: slow cold boot, ~%d s)" % int(acfg.get("boot_timeout", 600))) + "; guest RAM %d MB%s" % (emu_mem, " (auto-sized for a %d MB host)" % host_mem if host_mem and not acfg.get("emulator_memory_mb") else ""),
+                "hint": None if (emu and avd) else ("Install the Android SDK emulator + system image and create an AVD (run scripts/setup_android_host.sh, or set android.emulator / android.emulator_avd / android.emulator_avd_home). Works without /dev/kvm through TCG."),
             }
         )
         wd = _which_waydroid(ctx)
@@ -204,18 +363,120 @@ class AndroidRuntime(BaseRuntime):
             time.sleep(3)
         raise BackendError("redroid did not finish booting within 120s", hint="Check `docker logs aisb_redroid_<sid>`; binderfs is required on the host.")
 
+    def _emulator_serial(self, ctx: Any, sb: Dict[str, Any]) -> Tuple[str, str]:
+        """Start (if needed) and connect to an Android Emulator AVD through adb.
+
+        Works on hosts without /dev/kvm: the emulator then runs QEMU TCG
+        software emulation (ANDROID_I_WANT_MY_TCG=yes + ``-accel off``).
+        """
+        acfg = ctx.cfg.get("android", {}) or {}
+        scfg = sb.get("config", {}) or {}
+        emu = _which_emulator(ctx)
+        if not emu:
+            raise RuntimeUnavailable("Android Emulator binary is not installed", hint="Run scripts/setup_android_host.sh (root-free) or install Android SDK cmdline-tools + `sdkmanager emulator`; see docs/ANDROID.md#emulator.")
+        found = _avd_config(ctx, sb)
+        if not found:
+            raise RuntimeUnavailable("no Android Virtual Device (AVD) is configured", hint="Create one with avdmanager (`scripts/setup_android_host.sh` does it) and/or set android.emulator_avd / android.emulator_avd_home.")
+        avd_name, avd_home = found
+        port = int(scfg.get("emulator_port") or acfg.get("emulator_port", 5554))
+        serial = f"emulator-{port}"
+        adb = _which_adb(ctx) or "adb"
+        try:
+            subprocess.run([adb, "start-server"], capture_output=True, timeout=20)
+        except Exception:
+            pass
+
+        def _booted() -> bool:
+            try:
+                if not any(d["serial"] == serial and d["state"] == "device" for d in _adb_devices(adb)):
+                    return False
+                r = subprocess.run([adb, "-s", serial, "shell", "getprop", "sys.boot_completed"], capture_output=True, text=True, timeout=30)
+                return r.stdout.strip() == "1"
+            except Exception:
+                return False
+
+        pid = scfg.get("emulator_pid")
+        if not _pid_alive(pid) and _booted():
+            # An emulator already listening on this port (e.g. from another sandbox or a
+            # previous aisb process whose pid record was lost) is reused instead of spawning a second one.
+            ctx.sandboxes.update_config(sb["id"], {"emulator_port": port, "avd_name": avd_name, "avd_home": avd_home, "emulator_reused": True})
+            return adb, serial
+        if not _pid_alive(pid):
+            sdk = _sdk_root_of_emulator(emu)
+            env = dict(os.environ)
+            if sdk:
+                env["ANDROID_SDK_ROOT"] = sdk
+                env["ANDROID_HOME"] = sdk
+            env["ANDROID_AVD_HOME"] = avd_home
+            accel_cfg = str(acfg.get("accel") or "auto").lower()
+            use_tcg = accel_cfg == "tcg" or (accel_cfg == "auto" and not os.path.exists("/dev/kvm"))
+            if use_tcg:
+                env["ANDROID_I_WANT_MY_TCG"] = "yes"
+            snap = scfg.get("snapshot") or acfg.get("emulator_snapshot")
+            snap_args = ["-snapshot", str(snap), "-no-snapshot-save"] if snap else ["-no-snapshot"]
+            mem_mb = int(scfg.get("memory_mb") or acfg.get("emulator_memory_mb") or _suggest_emulator_memory())
+            argv = [
+                emu, "-avd", avd_name,
+                "-no-window", "-no-audio", "-no-boot-anim", *snap_args, "-no-metrics",
+                "-accel", "off" if use_tcg else "on",
+                "-gpu", str(acfg.get("emulator_gpu", "swiftshader_indirect")),
+                "-memory", str(mem_mb),
+                "-cores", str(int(scfg.get("cores") or acfg.get("emulator_cores", 2))),
+            ]
+            if port != 5554:
+                argv += ["-port", str(port)]
+            argv += [str(x) for x in (acfg.get("emulator_flags") or [])]
+            log_path = ctx.cfg.logs_dir / f"emulator_android_{sb['id']}.log"
+            logf = open(log_path, "wb")
+            proc = subprocess.Popen(argv, stdout=logf, stderr=subprocess.STDOUT, env=env, start_new_session=True, close_fds=True)
+            ctx.sandboxes.update_config(sb["id"], {"emulator_pid": proc.pid, "emulator_port": port, "avd_name": avd_name, "avd_home": avd_home, "memory_mb": mem_mb})
+            sb.setdefault("config", {}).update({"emulator_pid": proc.pid, "emulator_port": port, "avd_name": avd_name, "memory_mb": mem_mb})
+            pid = proc.pid
+        timeout = float(scfg.get("boot_timeout") or acfg.get("boot_timeout", 600))
+        deadline = time.time() + timeout
+        last_state = "starting"
+        while time.time() < deadline:
+            try:
+                devs = _adb_devices(adb)
+            except Exception:
+                devs = []
+            cur = next((d["state"] for d in devs if d["serial"] == serial), None)
+            last_state = cur or last_state
+            if cur == "device":
+                try:
+                    r = subprocess.run([adb, "-s", serial, "shell", "getprop", "sys.boot_completed"], capture_output=True, text=True, timeout=30)
+                    if r.stdout.strip() == "1":
+                        return adb, serial
+                except subprocess.TimeoutExpired:
+                    pass  # TCG software emulation: a shell round-trip can take >10 s while the guest settles
+            elif pid and not _pid_alive(pid):
+                raise BackendError(
+                    "Android Emulator exited before booting",
+                    hint="See %s. Without /dev/kvm the emulator needs ANDROID_I_WANT_MY_TCG=yes (aisb sets it automatically for accel=tcg); verify the AVD directory sits on a filesystem that supports POSIX file locks (not FUSE/network mounts)." % (ctx.cfg.logs_dir / f"emulator_android_{sb['id']}.log"),
+                )
+            time.sleep(4)
+        raise BackendError(
+            f"Android emulator did not finish booting within {int(timeout)}s (adb state={last_state})",
+            hint="Software-emulated (TCG) cold boots take minutes: raise android.boot_timeout, or use a real adb device / waydroid / redroid.",
+        )
+
     def _qemu_serial(self, ctx: Any, sb: Dict[str, Any]) -> Tuple[str, str]:
         acfg = ctx.cfg.get("android", {}) or {}
-        qemu = shutil.which("qemu-system-x86_64")
+        scfg = sb.get("config", {}) or {}
+        qemu = acfg.get("qemu_bin") or shutil.which("qemu-system-x86_64")
         img = acfg.get("avd_image")
         if not qemu or not img:
             raise RuntimeUnavailable("QEMU Android image is not configured", hint="Set android.avd_image in config; see docs/ANDROID.md#qemu.")
-        port = int(sb.get("config", {}).get("adb_port") or acfg.get("adb_port", 5555))
-        base = ctx.paths(sb["id"])["base"]
-        if not sb.get("config", {}).get("qemu_pid"):
-            accel = ["-enable-kvm"] if os.path.exists("/dev/kvm") else ["-accel", "tcg"]
+        port = int(scfg.get("adb_port") or acfg.get("adb_port", 5555))
+        pid = scfg.get("qemu_pid")
+        if not _pid_alive(pid):
+            accel_cfg = str(acfg.get("accel") or "auto").lower()
+            if accel_cfg == "kvm" or (accel_cfg == "auto" and os.path.exists("/dev/kvm")):
+                accel = ["-enable-kvm"]
+            else:
+                accel = ["-accel", "tcg,thread=multi"]
             argv = [
-                qemu, *accel, "-m", str(int(acfg.get("memory_mb", 4096))), "-smp", "2", "-snapshot",
+                qemu, *accel, "-m", str(int(acfg.get("memory_mb", 2048))), "-smp", str(int(acfg.get("smp", 2))), "-snapshot",
                 "-drive", f"file={img},format=qcow2,if=virtio",
                 "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:5555",
                 "-display", "none", "-vga", "std",
@@ -224,21 +485,29 @@ class AndroidRuntime(BaseRuntime):
             proc = subprocess.Popen(argv, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
             ctx.sandboxes.update_config(sb["id"], {"qemu_pid": proc.pid, "adb_port": port})
             sb.setdefault("config", {})["qemu_pid"] = proc.pid
+            pid = proc.pid
         adb = _which_adb(ctx) or "adb"
         serial = f"127.0.0.1:{port}"
-        subprocess.run([adb, "connect", serial], capture_output=True, timeout=15)
-        deadline = time.time() + float(acfg.get("boot_timeout", 240))
+        timeout = float(scfg.get("boot_timeout") or acfg.get("boot_timeout", 600))
+        deadline = time.time() + timeout
         while time.time() < deadline:
+            # Android-x86 starts adbd late and drops the connection during boot: reconnect every round.
+            subprocess.run([adb, "connect", serial], capture_output=True, timeout=15)
             r = subprocess.run([adb, "-s", serial, "shell", "getprop", "sys.boot_completed"], capture_output=True, text=True, timeout=8)
             if r.stdout.strip() == "1":
                 return adb, serial
-            time.sleep(4)
-        raise BackendError("Android emulator did not boot in time", hint="Without /dev/kvm an Android-x86 VM is very slow; consider waydroid/redroid or a remote adb device.")
+            if pid and not _pid_alive(pid):
+                raise BackendError("QEMU exited before Android booted", hint="See %s." % (ctx.cfg.logs_dir / f"qemu_android_{sb['id']}.log"))
+            time.sleep(5)
+        raise BackendError("Android-x86 VM did not boot in time", hint="Without /dev/kvm an Android-x86 VM is very slow; consider the emulator backend (TCG-safe flags) or waydroid/redroid/remote adb.")
 
     def _serial(self, ctx: Any, sb: Dict[str, Any]) -> Tuple[str, str, str]:
         backend = sb["backend"]
         if backend == "adb":
             adb, serial = self._adb_serial(ctx, sb)
+            return "adb", adb, serial
+        if backend == "emulator":
+            adb, serial = self._emulator_serial(ctx, sb)
             return "adb", adb, serial
         if backend == "redroid":
             adb, serial = self._redroid_serial(ctx, sb)
@@ -283,14 +552,18 @@ class AndroidRuntime(BaseRuntime):
                     "install_hint": "Enable a real Android backend: connect `adb` device, run waydroid, use redroid (Docker+binderfs), or configure android.avd_image for QEMU. Then create/recreate the sandbox with that backend. See docs/ANDROID.md.",
                 },
             }
+        # adb (>= 34) refuses payloads whose file name does not end in .apk/.apex, and CAS
+        # blobs are extension-less: always hand adb a staged copy with an .apk suffix.
+        apk_path = _stage_apk(ctx, sb, blob_path, filename or f"{pkg['name']}.apk")
         if backend == "waydroid":
             wd = _which_waydroid(ctx) or "waydroid"
-            r = subprocess.run([wd, "app", "install", blob_path], capture_output=True, text=True, timeout=300)
+            r = subprocess.run([wd, "app", "install", apk_path], capture_output=True, text=True, timeout=300)
             if r.returncode != 0:
                 raise BackendError(f"waydroid install failed: {(r.stderr or r.stdout)[-300:]}")
             return {"install_path": "waydroid:" + package, "entry": meta.get("launch_activity"), "entry_type": "apk", "runnable": True, "meta": {**meta, "backend": "waydroid"}}
         kind, adb, serial = self._serial(ctx, sb)
-        r = self._adb(adb, serial, ["install", "-r", "-g", blob_path], timeout=420)
+        acfg = ctx.cfg.get("android", {}) or {}
+        r = self._adb(adb, serial, ["install", "-r", "-g", apk_path], timeout=float(acfg.get("install_timeout", 900)))
         out = (r.stdout or "") + (r.stderr or "")
         if r.returncode != 0 or "Success" not in out:
             raise BackendError(f"adb install failed: {out[-400:]}", hint="Check device storage, Android version (minSdk) and ABI compatibility (see meta.abis).")
@@ -312,9 +585,9 @@ class AndroidRuntime(BaseRuntime):
             return {"ok": True, "started": True, "sandbox_id": sb["id"], "runtime": "android", "backend": "waydroid", "package": package, "activity": activity}
         kind, adb, serial = self._serial(ctx, sb)
         if activity and "/" in activity:
-            r = self._adb(adb, serial, ["shell", "am", "start", "-n", activity, *(["-a", "android.intent.action.MAIN"] if False else [])], timeout=60)
+            r = self._adb(adb, serial, ["shell", "am", "start", "-n", activity, *(["-a", "android.intent.action.MAIN"] if False else [])], timeout=120)
         else:
-            r = self._adb(adb, serial, ["shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"], timeout=60)
+            r = self._adb(adb, serial, ["shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"], timeout=120)
         if r.returncode != 0:
             raise BackendError(f"launch failed: {(r.stderr or r.stdout)[-300:]}")
         return {"ok": True, "started": True, "sandbox_id": sb["id"], "runtime": "android", "backend": kind, "package": package, "activity": activity, "output": (r.stdout or "").strip()[-500:], "hint": "Use android.screenshot / android.input to interact with the app."}
@@ -368,7 +641,7 @@ class AndroidRuntime(BaseRuntime):
                 raise BackendError(f"waydroid screenshot failed: {(r.stderr or r.stdout)[-200:]}")
         else:
             kind, adb, serial = self._serial(ctx, sb)
-            r = subprocess.run([adb, "-s", serial, "exec-out", "screencap", "-p"], capture_output=True, timeout=30)
+            r = subprocess.run([adb, "-s", serial, "exec-out", "screencap", "-p"], capture_output=True, timeout=120)
             if r.returncode != 0 or not r.stdout.startswith(b"\x89PNG"):
                 raise BackendError("adb screencap failed")
             out.write_bytes(r.stdout)
@@ -390,13 +663,13 @@ class AndroidRuntime(BaseRuntime):
         else:
             raise InvalidInput(f"unknown android input action: {action}", hint="Use tap, swipe, text or key.")
         kind, adb, serial = self._serial(ctx, sb)
-        r = self._adb(adb, serial, ["shell", *args], timeout=30)
+        r = self._adb(adb, serial, ["shell", *args], timeout=60)
         if r.returncode != 0:
             raise BackendError(f"android input failed: {(r.stderr or r.stdout)[-200:]}")
         return {"ok": True, "action": action, **{k: v for k, v in kw.items() if k != "text"}}
 
     def start(self, ctx, sb):
-        if sb["backend"] in ("redroid", "qemu"):
+        if sb["backend"] in ("redroid", "qemu", "emulator"):
             self._serial(ctx, sb)
         return {"status": "running"}
 
@@ -404,12 +677,33 @@ class AndroidRuntime(BaseRuntime):
         if sb["backend"] == "qemu":
             pid = sb.get("config", {}).get("qemu_pid")
             if pid:
-                try:
-                    os.killpg(int(pid), 15)
-                except Exception:
-                    pass
+                _kill_group(pid, 15)
                 ctx.sandboxes.update_config(sb["id"], {"qemu_pid": None})
+        if sb["backend"] == "emulator":
+            pid = sb.get("config", {}).get("emulator_pid")
+            if pid:
+                _kill_group(pid, 15)
+                ctx.sandboxes.update_config(sb["id"], {"emulator_pid": None})
         return {"status": "stopped"}
+
+
+def _stage_apk(ctx: Any, sb: Dict[str, Any], blob_path: str, filename: str) -> str:
+    """Copy (or reuse) the APK blob under a name ending in .apk for adb/waydroid."""
+    base = ctx.paths(sb["id"])
+    staged = base["blobs_stage"]
+    staged.mkdir(parents=True, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(filename or "app"))[0] or "app"
+    stem = "".join(c if (c.isalnum() or c in "._-") else "_" for c in stem)[:80]
+    dest = staged / f"{stem}.apk"
+    src = os.path.abspath(str(blob_path))
+    try:
+        if os.path.exists(dest) and os.path.samefile(dest, src):
+            return str(dest)
+    except OSError:
+        pass
+    if not dest.exists() or dest.stat().st_size != os.path.getsize(src):
+        shutil.copy2(src, dest)
+    return str(dest)
 
 
 def _extract_icon(apk_path: str, workspace: str, icon_name: Optional[str]) -> Optional[str]:
