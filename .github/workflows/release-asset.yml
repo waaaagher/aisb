@@ -1,0 +1,26 @@
+name: release-asset-v022
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-asset.yml'
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Attach source zip, set notes, delete debug release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          git archive --format=zip --prefix=aisb-v0.2.2/ -o /tmp/aisb-v0.2.2-src.zip HEAD
+          ls -la /tmp/aisb-v0.2.2-src.zip
+          printf '%b' "## aisb v0.2.2\n\n- tests/test_wine_gui.py is now opt-in (AISB_TEST_WINE_GUI=1): GitHub-hosted ubuntu-24.04 runners keep Wine alive but never map the MessageBox window (present since v0.1.0; wine32:i386 did not help).\n- CI is green on main: 3.10/3.12 + 3.11 Wine GUI jobs all pass (other 72 tests + scripts/smoke.sh); Wine console test stays enabled.\n- Removed temporary debug files and the temporary ci-log release.\n- Version 0.2.1 -> 0.2.2.\n" > /tmp/notes.md
+          gh release upload v0.2.2 /tmp/aisb-v0.2.2-src.zip --clobber || echo UPLOAD_FAILED
+          gh release edit v0.2.2 --notes-file /tmp/notes.md || echo EDIT_FAILED
+          gh release delete ci-log --yes --cleanup-tag || echo DELETE_CILOG_FAILED
