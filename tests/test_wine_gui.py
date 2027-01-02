@@ -14,13 +14,16 @@ from . import fixtures
 from .base import TempHomeCase
 
 GUI_TOOLS = all(shutil.which(t) for t in ("Xvfb", "xdotool", "import"))
+# Interactive Wine-over-Xvfb test is opt-in: GitHub-hosted ubuntu-24.04 runners keep the
+# wine process alive but never map the MessageBox window on the virtual display.
+RUN_WINE_GUI = os.environ.get("AISB_TEST_WINE_GUI") == "1"
 
 
 def _wine_available() -> bool:
     return bool(shutil.which("wine") or os.path.exists("/usr/bin/wine") or os.path.exists("/usr/lib/wine/wine64"))
 
 
-@unittest.skipUnless(GUI_TOOLS and _wine_available(), "needs Wine + Xvfb + xdotool + ImageMagick")
+@unittest.skipUnless(GUI_TOOLS and _wine_available() and RUN_WINE_GUI, "opt-in interactive test: set AISB_TEST_WINE_GUI=1 (needs Wine + Xvfb + xdotool + ImageMagick and a host where Wine maps dialog windows)")
 class TestWineGui(TempHomeCase):
     def test_launch_screenshot_click(self):
         sb = self.call("sandbox.create", {"runtime": "windows", "name": "gui"})

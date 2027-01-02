@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.2 (2027-01-02)
+
+### 修复
+- **CI Wine GUI 作业**：GitHub-hosted `ubuntu-24.04` runner 上 Wine 进程与 wineserver 均存活、Xvfb 正常，但 MessageBox 窗口从未映射到虚拟显示（无头 runner 的已知限制，与 v0.2.1 无关，v0.1.0 起同样失败）。`tests/test_wine_gui.py` 的交互式 GUI 用例改为**显式 opt-in**（`AISB_TEST_WINE_GUI=1`），默认跳过并说明原因；Wine 控制台用例与其余 72 个测试保持执行。
+- 清理临时调试文件（`ci-debug.txt`、`.github/workflows/ci-debug.yml`）与临时调试 Release `ci-log`。
+
 ## v0.2.1 (2027-01-02)
 
 ### 修复

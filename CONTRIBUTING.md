@@ -87,3 +87,11 @@ python3 -m unittest tests.test_memory.TestMemory.test_ttl_and_consolidate -v
 ## 许可
 
 贡献即表示你同意以 [MIT License](LICENSE) 发布你的贡献。
+
+## Running the Wine GUI test
+
+`tests/test_wine_gui.py` launches a real Win64 GUI app under Wine on Xvfb; it is opt-in because headless GitHub-hosted runners do not map Wine dialog windows:
+
+```bash
+AISB_TEST_WINE_GUI=1 python -m unittest tests.test_wine_gui -v
+```
