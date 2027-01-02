@@ -7,9 +7,9 @@ on:
 permissions:
   contents: write
 jobs:
-  debug-wine:
+  debug-wine-gui:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,24 +18,38 @@ jobs:
       - name: Install host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends wine wine64 xvfb xdotool imagemagick busybox-static mingw-w64 || sudo apt-get install -y --no-install-recommends wine xvfb xdotool imagemagick busybox-static mingw-w64
+          sudo apt-get install -y --no-install-recommends wine wine64 xvfb xdotool imagemagick busybox-static mingw-w64
           wine --version || true
-          xvfb-run --help >/dev/null
       - name: Build examples
         run: bash scripts/build_examples.sh
       - name: Install aisb
         run: python -m pip install -e .
-      - name: Unit tests (capture)
+      - name: Probe wine GUI
         run: |
           set +e
-          python -m unittest discover -s tests -t . -v > /tmp/ut.log 2>&1
-          echo "EXIT=$?" >> /tmp/ut.log
-          tail -100 /tmp/ut.log
-      - name: Publish test log as release asset
+          export AISB_HOME=/tmp/aisb-diag
+          {
+            echo "== wine version"; wine --version; echo "rc=$?"
+            python - <<'PY'
+          import json, os, subprocess, sys, time, glob
+          sys.path.insert(0, '.')
+          from aisb.app import build_context
+          from aisb.api import tools as T
+          ctx = build_context()
+          sb = ctx.tools.call("sandbox.create", {"runtime": "windows", "name": "diag"}) if hasattr(ctx, "tools") else None
+          print("sandbox", sb)
+          PY
+            echo "-- fallback: direct CLI probe"
+            printf 'import os,glob,time\nfrom aisb.app import build_context\nfrom aisb.api.mcp_server import handle_message\nimport json\nctx=build_context()\ndef call(n,a):\n r=handle_message(ctx,{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":n,"arguments":a}})\n return json.loads([c for c in r["result"]["content"] if c.get("type")=="text"][0]["text"])\nsb=call("sandbox.create",{"runtime":"windows","name":"diag"})\nprint("SB",sb)\nsid=sb.get("data",sb).get("id") if isinstance(sb,dict) else None\nprint("SID",sid)\nopen("/tmp/exe.b64","w").write(__import__("base64").b64encode(open("examples/hello-windows-gui.exe","rb").read()).decode())\ndata=open("/tmp/exe.b64").read()\ninst=call("pkg.install_b64",{"sandbox_id":sid,"data_b64":data,"filename":"hello-gui.exe"})\nprint("INST",inst)\npkg=inst.get("data",inst).get("package") if isinstance(inst,dict) else None\nprint("PKG",pkg)\nname=pkg.get("name") if pkg else None\nlaunch=call("pkg.launch",{"sandbox_id":sid,"name":name})\nprint("LAUNCH",launch)\nfor i in range(30):\n time.sleep(2)\n wins=call("display.windows",{"sandbox_id":sid})\n if isinstance(wins,dict) and (wins.get("data",wins).get("windows")):\n  print("WINS",wins); break\n if i%5==0: print("tick",i,wins)\nelse: print("NO WINDOW")' > /tmp/probe.py
+            python /tmp/probe.py 2>&1 | tail -80
+            echo "== logs"; ls -laR /tmp/aisb-diag/logs 2>/dev/null | head -40; for f in $(find /tmp/aisb-diag/logs -type f 2>/dev/null); do echo "### $f"; tail -30 "$f"; done
+            echo "== xvfb procs"; ps aux | grep -E 'Xvfb|wine' | grep -v grep
+          } > wine-diag.txt 2>&1
+          tail -120 wine-diag.txt
+      - name: Publish diag
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp /tmp/ut.log ci-wine-log.txt 2>/dev/null || echo "no log" > ci-wine-log.txt
           gh release view ci-log >/dev/null 2>&1 || gh release create ci-log --prerelease --target main --title "ci-log" --notes "temporary CI debug log"
-          gh release upload ci-log ci-wine-log.txt --clobber
+          gh release upload ci-log wine-diag.txt --clobber
