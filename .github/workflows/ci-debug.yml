@@ -7,18 +7,20 @@ on:
 permissions:
   contents: write
 jobs:
-  debug:
+  debug-wine:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Install busybox and mingw
+          python-version: "3.11"
+      - name: Install host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends busybox-static mingw-w64
+          sudo apt-get install -y --no-install-recommends wine wine64 xvfb xdotool imagemagick busybox-static mingw-w64 || sudo apt-get install -y --no-install-recommends wine xvfb xdotool imagemagick busybox-static mingw-w64
+          wine --version || true
+          xvfb-run --help >/dev/null
       - name: Build examples
         run: bash scripts/build_examples.sh
       - name: Install aisb
@@ -28,10 +30,10 @@ jobs:
           set +e
           python -m unittest discover -s tests -t . -v > /tmp/ut.log 2>&1
           echo "EXIT=$?" >> /tmp/ut.log
-          cat /tmp/ut.log
-          cp /tmp/ut.log ci-debug.txt
+          tail -120 /tmp/ut.log
+          cp /tmp/ut.log ci-debug-wine.txt
           git config user.name "ci-debug"
           git config user.email "ci-debug@users.noreply.github.com"
-          git add -f ci-debug.txt
-          git commit -m "ci: capture unit test output"
+          git add -f ci-debug-wine.txt
+          git commit -m "ci: capture wine job output"
           git push origin HEAD:main
