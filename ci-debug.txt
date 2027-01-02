@@ -1,0 +1,120 @@
+test_arsc_label_reference_resolution (tests.test_analyzers.TestApk.test_arsc_label_reference_resolution) ... ok
+test_demo_apk (tests.test_analyzers.TestApk.test_demo_apk) ... ok
+test_non_apk_zip_rejected (tests.test_analyzers.TestApk.test_non_apk_zip_rejected) ... ok
+test_garbage_is_safe (tests.test_analyzers.TestAxml.test_garbage_is_safe) ... ok
+test_manifest_literal_fields (tests.test_analyzers.TestAxml.test_manifest_literal_fields) ... ok
+test_reference_attribute (tests.test_analyzers.TestAxml.test_reference_attribute) ... ok
+test_build_installable_deb (tests.test_analyzers.TestDeb.test_build_installable_deb) ... ok
+test_console_and_gui_demo_exes (tests.test_analyzers.TestPE.test_console_and_gui_demo_exes) ... ok
+test_not_pe (tests.test_analyzers.TestPE.test_not_pe) ... ok
+test_emulator_backend_detected_from_config (tests.test_harmony_kylin.TestAndroidEmulatorHelpers.test_emulator_backend_detected_from_config) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:394: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/fake-sdk-wn_b6irp/avd/fakeavd.avd/config.ini' mode='w' encoding='UTF-8'>
+  open(os.path.join(avd_home, "fakeavd.avd", "config.ini"), "w").write("hw.ramSize = 1024\n")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_emulator_memory_auto_sizing (tests.test_harmony_kylin.TestAndroidEmulatorHelpers.test_emulator_memory_auto_sizing) ... ok
+test_stage_apk_gives_apk_suffix (tests.test_harmony_kylin.TestAndroidEmulatorHelpers.test_stage_apk_gives_apk_suffix) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:371: ResourceWarning: unclosed file <_io.BufferedWriter name='/tmp/aisb-test-hf8mzssy/03dfb3d3bbf3'>
+  open(blob, "wb").write(b"PK\x03\x04demo")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:381: ResourceWarning: unclosed file <_io.BufferedReader name='/tmp/aisb-test-hf8mzssy/sandboxes/sb_x/blobs_stage/校园智能OS-手机版-v34_1_.apk'>
+  self.assertEqual(open(out, "rb").read(), b"PK\x03\x04demo")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_analyze_package_dispatch (tests.test_harmony_kylin.TestHapAnalyzer.test_analyze_package_dispatch) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:199: ResourceWarning: unclosed file <_io.BufferedWriter name='/tmp/tmpt7bln47n/x.hap'>
+  open(p, "wb").write(raw)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_bad_hap_is_safe (tests.test_harmony_kylin.TestHapAnalyzer.test_bad_hap_is_safe) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:190: ResourceWarning: unclosed file <_io.BufferedWriter name='/tmp/tmp832gz_z7/bad.hap'>
+  open(p, "wb").write(b"not a zip")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_parse_hap_metadata_and_icon (tests.test_harmony_kylin.TestHapAnalyzer.test_parse_hap_metadata_and_icon) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:169: ResourceWarning: unclosed file <_io.BufferedWriter name='/tmp/tmp9chnaze9/entry-default-signed.hap'>
+  open(p, "wb").write(raw)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:185: ResourceWarning: unclosed file <_io.BufferedReader name='/tmp/tmp9chnaze9/out/hap_icon.png'>
+  self.assertEqual(open(icon, "rb").read(), PNG_1X1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_backends_and_lite_flow (tests.test_harmony_kylin.TestHarmonyRuntime.test_backends_and_lite_flow) ... ok
+test_hdc_backend_with_fake_hdc (tests.test_harmony_kylin.TestHarmonyRuntime.test_hdc_backend_with_fake_hdc) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:300: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/fake-hdc-kjr_o5dd/hdc.log' mode='r' encoding='UTF-8'>
+  calls = open(log).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_detect_kylin_rootfs (tests.test_harmony_kylin.TestKylinRuntime.test_detect_kylin_rootfs) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:310: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp8sbjuw0f/etc/os-release' mode='w' encoding='UTF-8'>
+  open(os.path.join(td, "etc/os-release"), "w").write('NAME="Kylin Linux Advanced Server"\nPRETTY_NAME="Kylin Linux Advanced Server V10 (Sword)"\n')
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:312: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp8sbjuw0f/etc/os-release' mode='w' encoding='UTF-8'>
+  open(os.path.join(td, "etc/os-release"), "w").write('NAME="Ubuntu"\nPRETTY_NAME="Ubuntu 22.04.4 LTS"\n')
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:314: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp8sbjuw0f/etc/openkylin-release' mode='w' encoding='UTF-8'>
+  open(os.path.join(td, "etc/openkylin-release"), "w").write("openKylin 2.0\n")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_lite_backend (tests.test_harmony_kylin.TestKylinRuntime.test_lite_backend) ... ok
+test_native_backend_rpm_install_launch_uninstall (tests.test_harmony_kylin.TestKylinRuntime.test_native_backend_rpm_install_launch_uninstall) ... ok
+test_rootfs_backend_kylin_rootfs_install (tests.test_harmony_kylin.TestKylinRuntime.test_rootfs_backend_kylin_rootfs_install) ... skipped 'rootfs chroot backend needs root'
+test_extract_rejects_traversal (tests.test_harmony_kylin.TestRpmAnalyzer.test_extract_rejects_traversal) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:231: ResourceWarning: unclosed file <_io.BufferedWriter name='/tmp/tmpi21dt990/evil.rpm'>
+  open(p, "wb").write(raw)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_not_an_rpm (tests.test_harmony_kylin.TestRpmAnalyzer.test_not_an_rpm) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:241: ResourceWarning: unclosed file <_io.BufferedWriter name='/tmp/tmpardocprn/x.rpm'>
+  open(p, "wb").write(b"nope")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_parse_and_extract (tests.test_harmony_kylin.TestRpmAnalyzer.test_parse_and_extract) ... /home/runner/work/aisb/aisb/tests/test_harmony_kylin.py:211: ResourceWarning: unclosed file <_io.BufferedWriter name='/tmp/tmpz_5zkwwp/demo-1.0.0-1.ky10.aarch64.rpm'>
+  open(p, "wb").write(raw)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_cli_end_to_end (tests.test_interfaces.TestCli.test_cli_end_to_end) ... ok
+test_manifest_cli (tests.test_interfaces.TestCli.test_manifest_cli) ... ok
+test_ai_call_flow (tests.test_interfaces.TestHttp.test_ai_call_flow) ... ok
+test_bearer_token (tests.test_interfaces.TestHttp.test_bearer_token) ... ok
+test_health_manifest_and_tools (tests.test_interfaces.TestHttp.test_health_manifest_and_tools) ... ok
+test_source_endpoints (tests.test_interfaces.TestHttp.test_source_endpoints) ... ok
+test_call_tool_validation (tests.test_interfaces.TestManifestAndSource.test_call_tool_validation) ... ok
+test_manifest_is_complete_and_source_pointers_resolve (tests.test_interfaces.TestManifestAndSource.test_manifest_is_complete_and_source_pointers_resolve) ... ok
+test_read_source_restrictions (tests.test_interfaces.TestManifestAndSource.test_read_source_restrictions) ... ok
+test_source_tree_and_read_source (tests.test_interfaces.TestManifestAndSource.test_source_tree_and_read_source) ... ok
+test_tool_listing_and_unknown_tool (tests.test_interfaces.TestManifestAndSource.test_tool_listing_and_unknown_tool) ... ok
+test_initialize_and_capabilities (tests.test_interfaces.TestMcp.test_initialize_and_capabilities) ... ok
+test_resources_and_prompts (tests.test_interfaces.TestMcp.test_resources_and_prompts) ... ok
+test_stdio_subprocess_roundtrip (tests.test_interfaces.TestMcp.test_stdio_subprocess_roundtrip) ... ok
+test_tools_list_and_call (tests.test_interfaces.TestMcp.test_tools_list_and_call) ... ok
+test_chinese_fts_vector_and_english_search (tests.test_memory.TestMemory.test_chinese_fts_vector_and_english_search) ... ok
+test_context_budget (tests.test_memory.TestMemory.test_context_budget) ... ok
+test_export_import_roundtrip (tests.test_memory.TestMemory.test_export_import_roundtrip) ... ok
+test_list_forget_links_stats (tests.test_memory.TestMemory.test_list_forget_links_stats) ... ok
+test_persistence_across_contexts (tests.test_memory.TestMemory.test_persistence_across_contexts) ... ok
+test_put_dedupe_and_key_upsert (tests.test_memory.TestMemory.test_put_dedupe_and_key_upsert) ... ok
+test_ttl_and_consolidate (tests.test_memory.TestMemory.test_ttl_and_consolidate) ... ok
+test_validation_errors (tests.test_memory.TestMemory.test_validation_errors) ... ok
+test_apk_install_inspect_upgrade_rollback_uninstall (tests.test_packages.TestAndroidLite.test_apk_install_inspect_upgrade_rollback_uninstall) ... ok
+test_duplicate_apk_is_idempotent (tests.test_packages.TestAndroidLite.test_duplicate_apk_is_idempotent) ... ok
+test_deb_install_upgrade_uninstall (tests.test_packages.TestDebPackages.test_deb_install_upgrade_uninstall) ... ok
+test_already_installed_and_version_rules (tests.test_packages.TestLinuxPackages.test_already_installed_and_version_rules) ... ok
+test_base64_source_data_uri_and_stdin_variants (tests.test_packages.TestLinuxPackages.test_base64_source_data_uri_and_stdin_variants) ... ok
+test_failed_upgrade_restores_previous_version (tests.test_packages.TestLinuxPackages.test_failed_upgrade_restores_previous_version) ... ok
+test_format_mismatch_and_unknown_fields (tests.test_packages.TestLinuxPackages.test_format_mismatch_and_unknown_fields) ... ok
+test_full_lifecycle (tests.test_packages.TestLinuxPackages.test_full_lifecycle) ... ok
+test_local_file_and_http_url (tests.test_packages.TestLinuxPackages.test_local_file_and_http_url) ... ok
+test_staged_analysis_and_hints (tests.test_packages.TestWindowsLite.test_staged_analysis_and_hints) ... ok
+test_cmd_exec_through_wine (tests.test_packages.TestWindowsWine.test_cmd_exec_through_wine) ... skipped 'Wine is not installed'
+test_console_exe_runs_under_wine (tests.test_packages.TestWindowsWine.test_console_exe_runs_under_wine) ... skipped 'Wine is not installed'
+test_create_list_inspect_and_delete (tests.test_sandbox.TestSandbox.test_create_list_inspect_and_delete) ... ok
+test_events_are_recorded (tests.test_sandbox.TestSandbox.test_events_are_recorded) ... ok
+test_exec_basic_and_pid_namespace (tests.test_sandbox.TestSandbox.test_exec_basic_and_pid_namespace) ... ok
+test_exec_batch (tests.test_sandbox.TestSandbox.test_exec_batch) ... ok
+test_exec_failure_env_cwd_stdin (tests.test_sandbox.TestSandbox.test_exec_failure_env_cwd_stdin) ... ok
+test_exec_output_truncation_and_log (tests.test_sandbox.TestSandbox.test_exec_output_truncation_and_log) ... ok
+test_exec_timeout_kills_process_group (tests.test_sandbox.TestSandbox.test_exec_timeout_kills_process_group) ... ok
+test_fs_operations_and_traversal_guard (tests.test_sandbox.TestSandbox.test_fs_operations_and_traversal_guard) ... ok
+test_network_isolation_toggle (tests.test_sandbox.TestSandbox.test_network_isolation_toggle) ... ok
+test_rootfs_backend_chroot (tests.test_sandbox.TestSandbox.test_rootfs_backend_chroot) ... skipped 'rootfs backend needs root for mount/chroot'
+test_snapshot_restore_roundtrip (tests.test_sandbox.TestSandbox.test_snapshot_restore_roundtrip) ... ok
+test_stop_and_start (tests.test_sandbox.TestSandbox.test_stop_and_start) ... ok
+test_launch_screenshot_click (tests.test_wine_gui.TestWineGui.test_launch_screenshot_click) ... skipped 'needs Wine + Xvfb + xdotool + ImageMagick'
+
+----------------------------------------------------------------------
+Ran 72 tests in 7.382s
+
+OK (skipped=5)
+EXIT=0
