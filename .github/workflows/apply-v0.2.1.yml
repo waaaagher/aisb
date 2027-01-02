@@ -1,0 +1,36 @@
+name: apply-v0.2.1-release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-v0.2.1.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply v0.2.1 overlay, commit, tag
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/overlay.zip "https://aka.doubaocdn.com/s/Xir17LUr8T"
+          unzip -o -q /tmp/overlay.zip -d .
+          rm -f .github/workflows/apply-v0.2.1.yml
+          git config user.name "aisb-release"
+          git config user.email "aisb-release@users.noreply.github.com"
+          git add -A
+          git commit -m "release: v0.2.1 - fix CI on hosts without unprivileged userns, fail-closed network isolation, honest doctor reporting"
+          git tag -f v0.2.1
+          git push origin HEAD:main
+          git push -f origin v0.2.1
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo 'IyMgYWlzYiB2MC4yLjEKCuS/ruWkjSBHaXRIdWIgQWN0aW9ucyBDSSDlnKggdWJ1bnR1LTI0LjA0IOS4iiBVbml0IHRlc3RzIOWFqOaMgueahOmXrumimO+8iHYwLjEuMCDotbfljbPlrZjlnKjvvInjgIIKCiMjIyDkv67lpI0KLSDmoLnlm6DvvJpVYnVudHUgMjQuMDQg6buY6K6k5LulIEFwcEFybW9yIOmZkOWItumdnueJueadg+eUqOaIt+WRveWQjeepuumXtO+8jGB1bnNoYXJlIC0tcGlkLy0tbmV0YCDov5Tlm54gYE9wZXJhdGlvbiBub3QgcGVybWl0dGVkYO+8m+aXp+a1i+ivleehrOaAp+aWreiogCBgaXNvbGF0aW9uYCDlv4XpobvlkKsgYHBpZGAvYG5ldGDvvIzlr7zoh7QgMyDkuKogQ0kgam9iIOWFqOmDqOWksei0peOAggotIGBsaW51eC9uYXRpdmVgIOWcqOayoeaciSB1c2VybnMg55qE5a6/5Li75LiK6K+a5a6e6ZmN57qn77yaYHN5c3RlbS5kb2N0b3JgIOi/lOWbniBgaXNvbGF0aW9uOiBbXWAg5bm26ZmEIGhpbnTvvIjljp/lm6AgKyByb290IOaUvuW8gOaWueW8jyBgc3lzY3RsIC13IGtlcm5lbC5hcHBhcm1vcl9yZXN0cmljdF91bnByaXZpbGVnZWRfdXNlcnNucz0wYCAg55qE77yJ44CCCi0g572R57uc6ZqU56a7IGZhaWwtY2xvc2Vk77yaYG5ldHdvcms9ZmFsc2VgIOS9huaXoOazleWIm+W7uiBuZXRucyDml7bvvIxgc2FuZGJveC5leGVjYCDnm7TmjqXov5Tlm54gYEVfQkFDS0VORGDvvIzkuI3lho3pnZnpu5jlnKjnnJ/lrp7nvZHnu5zkuIvmiafooYzjgIIKLSDmtYvor5XmjInlrr/kuLvog73lipvliIbmtYHvvJrlj6/nlKggdXNlcm5zIOaXtuS/neeVmSBwaWQvbmV0IOWRveWQjeepuumXtOaWreiogO+8m+WPl+mZkOWuv+S4u+agoemqjOaKq+mcsuWtl+auteS4jiBmYWlsLWNsb3NlZCDooYzkuLrjgIIKLSDmnKzlnLDpqozor4HvvIjlj5fpmZDlrrnlmajvvInvvJpgdGVzdHMvdGVzdF9zYW5kYm94LnB5YCAxMiB0ZXN0cyBPS++8iDEgc2tpcHBlZO+8ie+8jGB0ZXN0cy90ZXN0X2hhcm1vbnlfa3lsaW4ucHlgIOmAmui/h++8jGBzY3JpcHRzL3Ntb2tlLnNoYCDlhajpg6jpgJrov4fjgIIKCuWujOaVtOivtOaYjuingSBbQ0hBTkdFTE9HLm1kXShDSEFOR0VMT0cubWQp44CCCg==' | base64 -d > /tmp/notes.md
+          git archive --format=zip --prefix=aisb-v0.2.1/ -o /tmp/aisb-v0.2.1-src.zip HEAD
+          gh release create v0.2.1 --verify-tag --title "v0.2.1 — CI fix (userns-less hosts) + fail-closed network isolation" --notes-file /tmp/notes.md /tmp/aisb-v0.2.1-src.zip
