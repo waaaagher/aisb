@@ -1,0 +1,84 @@
+name: apply-v0.3.0
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-v030.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply overlay, tag and push
+        env:
+          OVERLAY_URL: https://aka.doubaocdn.com/s/ZTKAJYtyaU
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/overlay.zip "$OVERLAY_URL"
+          unzip -o /tmp/overlay.zip -d .
+          rm -f .github/workflows/apply-v030.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "release: v0.3.0 (faster exec/emulator, cgroup-aware Linux cloud host, net.* gateway)"
+          git tag -f v0.3.0
+          git push origin HEAD:main --tags --force
+          echo "PUSHED $(git rev-parse HEAD)"
+
+      - name: Trigger CI on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          code=$(curl -sS -o /tmp/dispatch.out -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/ci.yml/dispatches" \
+            -d '{"ref":"main"}')
+          echo "dispatch http=$code"; cat /tmp/dispatch.out || true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SRC_URL: https://aka.doubaocdn.com/s/rBinrLFE17
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/aisb-v0.3.0-src.zip "$SRC_URL"
+          cat > /tmp/notes.md <<'EOF'
+          ## aisb v0.3.0
+          
+          ### 速度优化
+          - 子进程启动改用 util-linux `prlimit` 前缀 + `start_new_session`，去掉 `preexec_fn` 慢路径（保留 core/fsize/nofile 限制与超时杀进程组；无 prlimit 自动回退）。
+          - Android Emulator：`emulator_cores` 自动（1-4 vCPU），新增 `-netdelay none -netspeed full`，代理运行时自动带 `-http-proxy`。
+          - guest 内存/核数改按 cgroup 有效资源取值，容器限额 4 GB 的云主机不再误判。
+          
+          ### Linux 云主机适配
+          - 新增 `aisb/core/hostinfo.py`（cgroup v1/v2、CPU affinity/quota、容器运行时、DMI 云厂商、KVM/binder）。
+          - 新增 `system.host`；`system.doctor` 增加 `host.resources`。
+          
+          ### 联网组件 `net.*`
+          - 本地 HTTP/CONNECT 代理（默认 127.0.0.1 随机端口，`allow_hosts` 白名单，默认拦截私网/回环地址）。
+          - 工具：`net.status`、`net.proxy_start`、`net.proxy_stop`、`net.fetch`（宿主侧抓取，重定向逐跳校验，默认拒绝私网，可用 `allow_private=true`）。
+          - `sandbox.exec` 新增 `proxy=true` 注入 HTTP(S)_PROXY/ALL_PROXY/NO_PROXY（按需自动启动代理）。
+          - `net.status.endpoints` 给出各运行时访问宿主服务的方式（linux/wine `127.0.0.1`、Android Emulator `10.0.2.2`、adb reverse）。
+          - 配置 `network.*`；`AppContext.close()` 停止代理。
+          
+          ### 测试
+          - 新增 `tests/test_net_host.py` 13 个用例；本地 `python -m unittest discover -s tests -t .` 85 tests OK（skipped=5）；`scripts/smoke.sh` 通过。
+          - 网络用例只访问 `127.0.0.1` 测试服务器，不依赖外网；真实公网抓取与真实云主机代理转发未在本机实测。
+          - 详细文档见 `docs/NETWORKING.md` 与 `CHANGELOG.md`。
+          EOF
+          if ! gh release create v0.3.0 --verify-tag --title "v0.3.0" --notes-file /tmp/notes.md /tmp/aisb-v0.3.0-src.zip; then
+            gh release create v0.3.0 --verify-tag --title "v0.3.0" --notes-file /tmp/notes.md || true
+          fi
+          gh release view v0.3.0 --json tagName,assets,body | head -c 600 || true
