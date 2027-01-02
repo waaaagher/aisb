@@ -245,6 +245,18 @@ def _system_info(ctx, a):
 
 
 @tool(
+    "system.host", title="Host resources", group="system", mutating=False,
+    description="Return cgroup-aware host resources usable by aisb: effective CPU count/quota, effective memory (min of /proc/meminfo and cgroup limit), container runtime, cloud vendor hints, /dev/kvm and binder presence. Use this to adapt workloads on a Linux cloud host.",
+    schema=obj({}),
+    returns="host snapshot dict (see aisb/core/hostinfo.py)",
+)
+def _system_host(ctx, a):
+    from ..core.hostinfo import host_info
+
+    return {"host": host_info()}
+
+
+@tool(
     "system.doctor", title="Capability doctor", group="system", mutating=False,
     description="Full capability probe: host tools, storage stats, every backend of every runtime with availability, version, detail and an actionable setup hint when unavailable. Use this before concluding a runtime cannot run.",
     schema=obj({"brief": S("boolean", description="If true, return only runtimes and notes.")}),
@@ -260,7 +272,7 @@ def _system_doctor(ctx, a):
 @tool(
     "system.tools", title="List AI tools", group="system", mutating=False,
     description="List every callable tool with group, title, mutating flag and a one-line description. Pass full=true to include JSON Schemas. This list is the complete public API of aisb.",
-    schema=obj({"group": S("string", description="Optional group filter: system|sandbox|package|memory|display|android|events."), "full": S("boolean", description="Include full input schemas and source pointers.")}),
+    schema=obj({"group": S("string", description="Optional group filter: system|sandbox|package|memory|display|android|network|events."), "full": S("boolean", description="Include full input schemas and source pointers.")}),
     returns="tools[]",
 )
 def _system_tools(ctx, a):
@@ -416,6 +428,7 @@ def _sandbox_delete(ctx, a):
             "timeout": TIMEOUT,
             "stdin": S("string", description="Text piped to stdin."),
             "network": S("boolean", description="Override network access for this call (linux native/rootfs)."),
+            "proxy": S("boolean", description="Route this command's HTTP(S) through the aisb host proxy (starts it on demand if needed)."),
         },
         required=["sandbox_id", "cmd"],
     ),
@@ -423,7 +436,14 @@ def _sandbox_delete(ctx, a):
     returns="ok,exit_code,stdout,stderr,timed_out,duration_ms,truncated,output_ref,isolation,runtime,backend",
 )
 def _sandbox_exec(ctx, a):
-    return ctx.sandboxes.exec(a["sandbox_id"], a["cmd"], shell=a.get("shell"), cwd=a.get("cwd"), env=a.get("env"), timeout=a.get("timeout"), stdin=a.get("stdin"), network=a.get("network"))
+    env = dict(a.get("env") or {}) if a.get("env") else None
+    if a.get("proxy"):
+        if not ctx.net.proxy_running:
+            ctx.net.proxy_start()
+        merged = ctx.net.proxy.env()
+        merged.update(env or {})
+        env = merged
+    return ctx.sandboxes.exec(a["sandbox_id"], a["cmd"], shell=a.get("shell"), cwd=a.get("cwd"), env=env, timeout=a.get("timeout"), stdin=a.get("stdin"), network=a.get("network"))
 
 
 @tool(
@@ -826,6 +846,70 @@ def _android_input(ctx, a):
 
 
 # ===========================================================================
+# NETWORK (host gateway)
+# ===========================================================================
+@tool(
+    "net.status", title="Network gateway status", group="network", mutating=False,
+    description="Report the host networking gateway: cgroup-aware host resources, local HTTP proxy state (url/env/stats) and endpoint hints telling each runtime how to reach services on this Linux cloud host (linux/wine: 127.0.0.1; Android Emulator guest: 10.0.2.2).",
+    schema=obj({}),
+    returns="host, proxy{running,url,stats}, proxy_env, endpoints{}",
+)
+def _net_status(ctx, a):
+    return ctx.net.status()
+
+
+@tool(
+    "net.fetch", title="Fetch URL from host", group="network", mutating=False,
+    description="Perform an HTTP/HTTPS request from the Linux host itself (uses the cloud host's outbound network / proxy env) and return status, headers, text or base64 body, elapsed_ms and truncated flag. Private/loopback targets are refused unless allow_private=true (e.g. to call a local service on this cloud host). Redirects are re-validated.",
+    schema=obj(
+        {
+            "url": S("string", description="Absolute http:// or https:// URL."),
+            "method": S("string", description="HTTP method, default GET."),
+            "headers": S("object", additionalProperties=S("string")),
+            "body": S("string", description="UTF-8 request body."),
+            "body_b64": S("string", description="Base64 request body (binary)."),
+            "timeout": S("number", minimum=0.1, maximum=120),
+            "max_bytes": S("integer", minimum=256, maximum=8388608),
+            "allow_private": S("boolean", description="Allow private/loopback/LAN destinations."),
+        },
+        required=["url"],
+    ),
+    returns="ok,url,final_url,status,headers,content_type,bytes,truncated,elapsed_ms,text|body_b64",
+)
+def _net_fetch(ctx, a):
+    return ctx.net.fetch(
+        a["url"],
+        method=a.get("method", "GET"),
+        headers=a.get("headers"),
+        body=a.get("body"),
+        body_b64=a.get("body_b64"),
+        timeout=float(a.get("timeout", 20)),
+        max_bytes=a.get("max_bytes"),
+        allow_private=a.get("allow_private"),
+    )
+
+
+@tool(
+    "net.proxy_start", title="Start host proxy", group="network", mutating=True,
+    description="Start the local HTTP/CONNECT proxy (default 127.0.0.1, ephemeral port) that gives sandboxes a controlled path to the host's network. Restricts destinations by allow_hosts (suffix match, empty = any public host) and blocks private/loopback targets unless block_private=false. Returns url and proxy env vars; sandbox.exec(proxy=true) injects them, and a running proxy is passed to the Android Emulator as -http-proxy.",
+    schema=obj({"host": S("string", description="Bind address, default config network.proxy_bind (127.0.0.1)."), "port": S("integer", minimum=0, maximum=65535), "allow_hosts": S("array", items=S("string")), "block_private": S("boolean")}),
+    returns="running,host,port,url,allow_hosts,block_private,stats,env",
+)
+def _net_proxy_start(ctx, a):
+    return ctx.net.proxy_start(host=a.get("host"), port=a.get("port"), allow_hosts=a.get("allow_hosts"), block_private=a.get("block_private"))
+
+
+@tool(
+    "net.proxy_stop", title="Stop host proxy", group="network", mutating=True,
+    description="Stop the local host proxy if it is running.",
+    schema=obj({}),
+    returns="proxy status",
+)
+def _net_proxy_stop(ctx, a):
+    return ctx.net.proxy_stop()
+
+
+# ===========================================================================
 # EVENTS
 # ===========================================================================
 @tool("events.tail", title="Tail event log", group="events", mutating=False, description="Return recent audit events (tool calls, package installs, execs, memory writes) in chronological order. Use since_id to poll incrementally.", schema=obj({"limit": S("integer", minimum=1, maximum=500), "kind": S("string", description="Prefix filter, e.g. 'pkg.' or 'memory'."), "sandbox_id": SANDBOX_ID, "since_id": S("integer", minimum=0)}), returns="events[]")
@@ -839,4 +923,4 @@ def _events_tail(ctx, a):
 
 
 # Compact mapping used by system.tools / HTTP / docs
-GROUP_TITLES = {"system": "Self-description & introspection", "sandbox": "Sandbox lifecycle, exec, files, snapshots", "package": "Package install / upgrade / rollback / launch", "memory": "Long-term AI memory", "display": "Virtual desktop control (GUI apps)", "android": "Android device control", "events": "Audit log"}
+GROUP_TITLES = {"system": "Self-description & introspection", "sandbox": "Sandbox lifecycle, exec, files, snapshots", "package": "Package install / upgrade / rollback / launch", "memory": "Long-term AI memory", "display": "Virtual desktop control (GUI apps)", "android": "Android device control", "network": "Host networking gateway (proxy / fetch / endpoint hints)", "events": "Audit log"}

@@ -1,8 +1,10 @@
 """Subprocess execution helper with hard timeouts, output caps and full logs."""
 from __future__ import annotations
 
+import errno
 import os
 import resource
+import shutil
 import signal
 import subprocess
 import time
@@ -15,6 +17,12 @@ try:  # POSIX only
     import pwd
 except ImportError:  # pragma: no cover
     pwd = None  # type: ignore
+
+# util-linux prlimit lets us apply rlimits as an exec prefix instead of a
+# preexec_fn.  preexec_fn disables subprocess's posix_spawn fast path and
+# forces a fork + Python callback in the child; prlimit keeps spawn cheap and
+# avoids the Python 3.12 "preexec_fn in a multi-threaded process" hazard.
+_PRLIMIT = shutil.which("prlimit")
 
 
 def _limits(fsize_mb: int = 2048, nofile: int = 4096):
@@ -57,16 +65,38 @@ def run_process(
     full_out = b""
     full_err = b""
     exit_code: Optional[int] = None
+    env_dict = dict(env) if env is not None else None
+    spawn_argv = argv
+    spawn_kwargs: Dict[str, Any] = {}
+    if _PRLIMIT and argv:
+        exe = str(argv[0])
+        if os.path.sep in exe:
+            found = os.path.exists(exe)
+        else:
+            found = shutil.which(exe, path=(env_dict or os.environ).get("PATH")) is not None
+        if not found:
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", exe)
+        spawn_argv = [
+            _PRLIMIT,
+            "--core=0",
+            f"--fsize={2048 * 1024 * 1024}",
+            "--nofile=4096",
+            "--",
+            *[str(x) for x in argv],
+        ]
+        spawn_kwargs["start_new_session"] = True
+    else:
+        spawn_kwargs["preexec_fn"] = _limits()
     try:
         proc = subprocess.Popen(
-            argv,
+            spawn_argv,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
             cwd=cwd,
-            env=dict(env) if env is not None else None,
-            preexec_fn=_limits(),
+            env=env_dict,
             close_fds=True,
+            **spawn_kwargs,
         )
     except FileNotFoundError:
         raise

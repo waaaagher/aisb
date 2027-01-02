@@ -10,11 +10,20 @@ from typing import Any, Dict, Optional
 from . import __version__
 from .core import Config, Database, EventLog
 from .memory import MemoryStore
+from .net import NetManager
 from .packages.manager import PackageManager
 from .packages.store import BlobStore
 from .runtimes import all_runtimes
 from .runtimes.display import DisplayManager
 from .sandbox import SandboxManager
+
+
+def _host_resources() -> Dict[str, Any]:
+    try:
+        from .core.hostinfo import host_info
+        return host_info()
+    except Exception:
+        return {}
 
 
 class AppContext:
@@ -27,6 +36,7 @@ class AppContext:
         self.packages = PackageManager(self)
         self.memory = MemoryStore(self)
         self.display = DisplayManager(self)
+        self.net = NetManager(self)
 
     def paths(self, sandbox_id: str):
         return self.sandboxes.paths(sandbox_id)
@@ -48,6 +58,7 @@ class AppContext:
                 "cpus": __import__("os").cpu_count(),
                 "kvm": __import__("os").path.exists("/dev/kvm"),
                 "tools": {t: shutil.which(t) for t in ("unshare", "chroot", "wine", "wineboot", "xvfb-run", "Xvfb", "xdotool", "import", "adb", "waydroid", "docker", "qemu-system-x86_64", "dpkg-deb")},
+                "resources": _host_resources(),
             },
             "storage": {
                 "db_path": str(self.cfg.db_path),
@@ -62,10 +73,15 @@ class AppContext:
                 "linux/rootfs adds a full chroot jail (needs a rootfs directory).",
                 "windows/wine runs PE + installers in a private WINEPREFIX; GUI apps use Xvfb + xdotool.",
                 "android/lite stages and analyzes APKs; launch needs adb, waydroid, redroid or a QEMU image.",
+                "host.resources is cgroup-aware (effective CPU/RAM); net.* provides a local host proxy and guarded host-side fetch for sandboxes.",
             ],
         }
 
     def close(self) -> None:
+        try:
+            self.net.proxy.stop()
+        except Exception:
+            pass
         try:
             self.db.close()
         except Exception:

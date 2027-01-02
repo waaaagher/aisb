@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.errors import BackendError, InvalidInput, RuntimeUnavailable
+from ..core.hostinfo import effective_cpu_count, effective_memory_mb, suggest_emulator_cores, suggest_emulator_memory
 from ..core.util import sha256_file
 from .base import BaseRuntime
 from .proc import run_process
@@ -105,33 +106,18 @@ def _avd_config(ctx: Any, sb: Optional[Dict[str, Any]] = None) -> Optional[Tuple
 
 
 def _host_mem_mb() -> Optional[int]:
-    """Total host RAM in MiB from /proc/meminfo (None if unavailable)."""
-    try:
-        with open("/proc/meminfo", "r") as f:
-            for line in f:
-                if line.startswith("MemTotal:"):
-                    return int(line.split()[1]) // 1024
-    except (OSError, ValueError, IndexError):
-        pass
-    return None
+    """Effective memory in MiB (min of /proc/meminfo and cgroup limit)."""
+    return effective_memory_mb()
 
 
 def _suggest_emulator_memory() -> int:
     """Pick a guest RAM size that leaves room for QEMU's own RSS on small hosts.
 
-    Under TCG the emulator's resident set reaches roughly guest RAM + 1.2-1.8 GB
-    (JIT buffers, swiftshader, QEMU state). On a 4 GB host a 2 GB guest pushes
-    the whole session into OOM, so default down to 1024 MB there.
+    Uses the cgroup-aware effective host memory so a container-limited cloud
+    instance does not over-allocate guest RAM.  Under TCG the emulator's
+    resident set reaches roughly guest RAM + 1.2-1.8 GB.
     """
-    total = _host_mem_mb()
-    if total is None:
-        return 1536
-    if total >= 7168:
-        return 2048
-    if total >= 5120:
-        return 1536
-    return 1024
-
+    return suggest_emulator_memory(_host_mem_mb())
 
 def _pid_alive(pid: Any) -> bool:
     try:
@@ -250,7 +236,9 @@ class AndroidRuntime(BaseRuntime):
                 "avd": avd[0] if avd else None,
                 "accel": "kvm" if has_kvm else "tcg",
                 "memory_mb": emu_mem,
+                "cores": int(acfg.get("emulator_cores") or suggest_emulator_cores(effective_cpu_count(), emu_mem)),
                 "host_memory_mb": host_mem,
+                "host_cpus": effective_cpu_count(),
                 "snapshot": acfg.get("emulator_snapshot"),
                 "detail": "Android Emulator AVD started on demand via adb " + ("(KVM)" if has_kvm else "(TCG software emulation: slow cold boot, ~%d s)" % int(acfg.get("boot_timeout", 600))) + "; guest RAM %d MB%s" % (emu_mem, " (auto-sized for a %d MB host)" % host_mem if host_mem and not acfg.get("emulator_memory_mb") else ""),
                 "hint": None if (emu and avd) else ("Install the Android SDK emulator + system image and create an AVD (run scripts/setup_android_host.sh, or set android.emulator / android.emulator_avd / android.emulator_avd_home). Works without /dev/kvm through TCG."),
@@ -415,14 +403,19 @@ class AndroidRuntime(BaseRuntime):
             snap = scfg.get("snapshot") or acfg.get("emulator_snapshot")
             snap_args = ["-snapshot", str(snap), "-no-snapshot-save"] if snap else ["-no-snapshot"]
             mem_mb = int(scfg.get("memory_mb") or acfg.get("emulator_memory_mb") or _suggest_emulator_memory())
+            cores = int(scfg.get("cores") or acfg.get("emulator_cores") or suggest_emulator_cores(effective_cpu_count(), mem_mb))
             argv = [
                 emu, "-avd", avd_name,
                 "-no-window", "-no-audio", "-no-boot-anim", *snap_args, "-no-metrics",
                 "-accel", "off" if use_tcg else "on",
                 "-gpu", str(acfg.get("emulator_gpu", "swiftshader_indirect")),
                 "-memory", str(mem_mb),
-                "-cores", str(int(scfg.get("cores") or acfg.get("emulator_cores", 2))),
+                "-cores", str(cores),
+                "-netdelay", "none", "-netspeed", "full",
             ]
+            netm = getattr(ctx, "net", None)
+            if acfg.get("emulator_use_proxy", True) and netm is not None and netm.proxy_running:
+                argv += ["-http-proxy", netm.proxy.url]
             if port != 5554:
                 argv += ["-port", str(port)]
             argv += [str(x) for x in (acfg.get("emulator_flags") or [])]

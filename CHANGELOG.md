@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.3.0 (2027-01-02)
+
+### 速度优化
+- **子进程启动去掉 `preexec_fn` 慢路径**：`aisb/runtimes/proc.py` 优先用 util-linux `prlimit --core=0 --fsize=… --nofile=4096 -- <argv>` 作为 exec 前缀并配合 `start_new_session=True`，保留原有 rlimit 与进程组超时杀灭语义，同时避免 `preexec_fn` 强制 fork + 子进程 Python 回调（并消除 Python 3.12 多线程下 `preexec_fn` 的隐患）；宿主缺少 `prlimit` 时自动回退原实现，缺少可执行文件仍抛 `FileNotFoundError`。
+- **Android Emulator 自动核数**：`android.emulator_cores` 默认改为 `None`（自动按有效 CPU/内存取 1–4 vCPU），新增 `-netdelay none -netspeed full` 降低模拟器网络延迟；`doctor` 的 `android.backends[emulator]` 增加 `cores / host_cpus`。
+- **按 cgroup 有效资源选型**：模拟器 guest 内存（`_suggest_emulator_memory`）与核数改读 cgroup 感知的有效内存/CPU，容器限额为 4 GB 的云主机不会再按物理内存误判。
+
+### Linux 云主机适配
+- 新增 `aisb/core/hostinfo.py`：读取 cgroup v2（`memory.max` / `cpu.max`）与 v1（`memory.limit_in_bytes` / `cfs_quota_us`）、`os.sched_getaffinity`、容器运行时（docker/podman/kubepods/containerd/lxc）、DMI 云厂商/产品名、`/dev/kvm` 与 binder 设备。
+- 新增工具 `system.host` 返回主机快照；`system.doctor` 的 `host.resources` 附带同一快照（`cpu_count`、`memory_mb`、`memory_physical_mb`、`memory_cgroup_mb`、`cpu_quota`、`container`、`cloud` 等）。
+
+### 联网组件（`net.*`）
+- 新增 `aisb/net.py`：零第三方依赖的 `NetProxy`（`ThreadingHTTPServer`，默认绑定 `127.0.0.1` 随机端口）支持普通 HTTP 代理请求与 `CONNECT` 隧道，带 `allow_hosts` 后缀白名单、默认拦截私有/回环/链路本地/保留地址（`block_private=true`）、全局限流、转发字节与拒绝计数。
+- 新增 `NetManager` 与工具：`net.status`（主机快照 + 代理状态 + 各运行时访问宿主的端点提示：linux/wine `127.0.0.1`、Android Emulator guest `10.0.2.2` / DNS `10.0.2.3`、adb `adb reverse`）、`net.proxy_start` / `net.proxy_stop`、`net.fetch`（从云主机侧发起 HTTP/HTTPS，跟随重定向时逐跳重新校验目标地址，默认拒绝私有地址，可用 `allow_private=true` 访问本机/内网服务；`max_bytes` 截断、`elapsed_ms`、文本或 `body_b64`）。
+- `sandbox.exec` 新增 `proxy` 参数：为本次命令注入 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY`（代理未启动时按需拉起）。Android Emulator 在宿主代理运行时自动追加 `-http-proxy <url>`（`android.emulator_use_proxy`，默认 `true`）。
+- 配置新增 `network` 段：`proxy_bind / proxy_port / proxy_allow_hosts / proxy_block_private / fetch_allow_private / fetch_max_bytes`；`AppContext.close()` 会停止代理。
+
+### 测试与边界
+- 新增 `tests/test_net_host.py`（13 个用例）：cgroup v1/v2 解析、内存/核数建议阈值、主机快照字段、代理策略、本地回环代理转发与拒绝（含 `CONNECT` 403 原始请求）、`net.fetch` 策略与 POST、`sandbox.exec(proxy=true)` 环境注入、`system.host` / `doctor.host.resources`、`prlimit` 子进程路径与超时杀进程组。
+- 本地执行 `python -m unittest discover -s tests -t .`：85 tests OK（skipped=5，为无 Wine GUI / rootfs chroot 等宿主条件项）。所有网络用例只访问 `127.0.0.1` 本地测试服务器，不依赖外网；真实公网抓取与真实云主机代理转发未在本机实测。
+- 能力边界：`net.fetch` 仅支持 HTTP/HTTPS，不支持认证代理链、SOCKS、gRPC/WebSocket 隧道升级；`CONNECT` 只做 TCP 隧道不做 TLS 中间人；`sandbox.exec(proxy=true)` 依赖命令自身遵循代理环境变量（不遵循的程序仍走原网络路径）。
+
 ## v0.2.2 (2027-01-02)
 
 ### 修复

@@ -21,7 +21,7 @@
 │  system.*  自描述 / 源码读取 / doctor          events.tail  审计日志       │
 │  sandbox.* 创建 / 执行 / 文件系统 / 快照       display.*     Xvfb+截图+输入 │
 │  pkg.*     安装 / 升级 / 回滚 / 卸载 / 启动     android.*    截图 / 输入    │
-│  memory.*  写入 / 混合检索 / 上下文预算 / 导出                              │
+│  memory.*  写入 / 混合检索 / 上下文预算 / 导出   net.*  宿主代理 / 抓取 / 端点提示 │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ runtime 层   linux        windows          android            kylin (银河麒麟)  harmony (纯血鸿蒙) │
 │  backend   native/rootfs  wine / qemu /    adb / emulator /   rootfs / native / hdc / lite         │
@@ -212,6 +212,7 @@ AISB_HOME (默认 ~/.aisb)
 | [`docs/HARMONY.md`](docs/HARMONY.md) | 纯血鸿蒙 HarmonyOS NEXT：hdc 后端（真机/DevEco 模拟器）、lite HAP 分析、为什么没有 x86 模拟器 |
 | [`docs/WINDOWS.md`](docs/WINDOWS.md) | Wine 前缀、安装器、GUI 自动化、QEMU 虚拟机、常见问题 |
 | [`docs/MEMORY.md`](docs/MEMORY.md) | 记忆模型、混合检索原理、预算、导出格式、调优 |
+| [`docs/NETWORKING.md`](docs/NETWORKING.md) | 联网组件（本地 HTTP/CONNECT 代理、`net.fetch`、各运行时访问宿主的端点）与 cgroup 感知的 Linux 云主机适配 |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | 信任模型、边界、已知风险与加固清单 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 开发、测试、提交规范、新增后端的步骤 |
 | [`skills/aisb/SKILL.md`](skills/aisb/SKILL.md) | 给 Agent 的即用技能说明（可直接放进 skills 目录） |

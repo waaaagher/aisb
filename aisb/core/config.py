@@ -47,10 +47,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "emulator_avd_home": None,
         "emulator_sdk_root": None,
         "emulator_memory_mb": None,  # auto: 2048 (>=7 GB host) / 1536 (>=5 GB) / 1024
-        "emulator_cores": 2,
+        "emulator_cores": None,  # auto: 1-4 vCPUs sized from host CPU/memory
         "emulator_gpu": "swiftshader_indirect",
         "emulator_flags": [],
         "emulator_snapshot": None,
+        "emulator_use_proxy": True,  # pass -http-proxy when the aisb host proxy is running
     },
     "harmony": {
         "hdc": None,
@@ -68,6 +69,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     "display": {"width": 1280, "height": 800, "depth": 24},
     "memory": {"embedding_dim": 256, "default_budget_tokens": 1600},
+    "network": {
+        "proxy_bind": "127.0.0.1",
+        "proxy_port": 0,
+        "proxy_allow_hosts": [],
+        "proxy_block_private": True,
+        "fetch_allow_private": False,
+        "fetch_max_bytes": 1048576,
+    },
     "policy": {
         "allowed_runtimes": ["linux", "windows", "android", "kylin", "harmony"],
         "allowed_package_formats": ["deb", "rpm", "elf", "appimage", "tar.gz", "tar.xz", "sh", "apk", "hap", "exe", "msi", "bat", "cmd", "zip"],
