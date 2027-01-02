@@ -30,10 +30,12 @@ jobs:
           set +e
           python -m unittest discover -s tests -t . -v > /tmp/ut.log 2>&1
           echo "EXIT=$?" >> /tmp/ut.log
-          tail -120 /tmp/ut.log
-          cp /tmp/ut.log ci-debug-wine.txt
-          git config user.name "ci-debug"
-          git config user.email "ci-debug@users.noreply.github.com"
-          git add -f ci-debug-wine.txt
-          git commit -m "ci: capture wine job output"
-          git push origin HEAD:main
+          tail -100 /tmp/ut.log
+      - name: Publish test log as release asset
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp /tmp/ut.log ci-wine-log.txt 2>/dev/null || echo "no log" > ci-wine-log.txt
+          gh release view ci-log >/dev/null 2>&1 || gh release create ci-log --prerelease --target main --title "ci-log" --notes "temporary CI debug log"
+          gh release upload ci-log ci-wine-log.txt --clobber
