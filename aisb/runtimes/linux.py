@@ -75,10 +75,17 @@ class LinuxRuntime(BaseRuntime):
                 "name": "native",
                 "available": native_ok,
                 "version": "unshare" if "pid" in iso else "plain",
+                "isolation": iso,
                 "detail": "namespaces: " + (",".join(iso) if iso else "none (fallback to plain subprocess)"),
                 "hint": None if native_ok else "Linux host with /bin/sh is required",
             }
         )
+        if native_ok and ctx.cfg.get("isolate", True) and "pid" not in iso and not out[-1]["hint"]:
+            out[-1]["hint"] = (
+                "unshare cannot create namespaces here (on Ubuntu 24.04 AppArmor restricts unprivileged user namespaces); "
+                "plain-subprocess mode is used and network=false requests are refused. Allow user namespaces "
+                "(e.g. `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` as root) for pid/net isolation."
+            )
         out.append(
             {
                 "name": "rootfs",
@@ -176,6 +183,11 @@ class LinuxRuntime(BaseRuntime):
                     isolation.append("net")
             if flags:
                 prefix = ["unshare", *flags, "--"]
+        if not net and "net" not in isolation:
+            raise BackendError(
+                "network isolation was requested (network=false) but this host cannot create a network namespace (`unshare --net` failed)",
+                hint="Unprivileged user namespaces are restricted on this host (Ubuntu 24.04 AppArmor blocks them by default). Allow them as root (`sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`), or run the command with network=true.",
+            )
         argv = prefix + script_argv
         try:
             res = run_process(

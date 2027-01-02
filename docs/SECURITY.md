@@ -12,7 +12,7 @@
 
 | 后端 | 文件系统 | 进程/网络 | 是否安全边界 |
 | --- | --- | --- | --- |
-| `linux/native` | 命令以宿主用户身份运行，**能看到整个宿主文件系统**；`cwd` 与 `fs_*` 工具被限制在沙箱目录 | `unshare` pid/ipc/uts（默认加 net）；`isolate=false` 时不隔离 | ❌ 只是便利与防误操作，不是安全隔离 |
+| `linux/native` | 命令以宿主用户身份运行，**能看到整个宿主文件系统**；`cwd` 与 `fs_*` 工具被限制在沙箱目录 | `unshare` pid/ipc/uts（默认加 net）；`isolate=false` 时不隔离；宿主禁止非特权 userns（如 Ubuntu 24.04 AppArmor 默认策略）时退回普通子进程并返回 `isolation: []`，此时 `network=false` 请求以 `E_BACKEND` 拒绝（fail-closed） | ❌ 只是便利与防误操作，不是安全隔离 |
 | `linux/rootfs` | `chroot` 到 `<sandbox>/root`；`/workspace`、`/proc`、`/dev` 以 bind mount 挂入 | 需要 `CAP_SYS_ADMIN`（root）做 mount | ⚠️ 比 native 强，但 **root 可以逃出 chroot**；仅用于“隔离路径与依赖”，不防恶意 root 程序 |
 | `linux/docker` | 容器内独立 rootfs | 取决于 Docker 配置 | ⚠️ 未在 CI 实测；未启用 `--network=none`、seccomp 定制等，按 Docker 默认隔离看待 |
 | `windows/wine` | 私有 `WINEPREFIX`，但 Wine 的 `Z:\` 映射到宿主 `/`；程序以宿主用户运行 | 共享宿主网络与进程 | ❌ 不是安全边界 |

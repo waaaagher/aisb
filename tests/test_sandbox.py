@@ -8,7 +8,12 @@ import time
 import unittest
 from pathlib import Path
 
+from aisb.runtimes.linux import _unshare_ok
+
 from .base import TempHomeCase
+
+_PID_NS = _unshare_ok(("--pid", "--fork", "--ipc", "--uts"))
+_NET_NS = _PID_NS and _unshare_ok(("--pid", "--fork", "--ipc", "--uts", "--net"))
 
 
 class TestSandbox(TempHomeCase):
@@ -33,9 +38,18 @@ class TestSandbox(TempHomeCase):
         self.assertTrue(r["ok"])
         self.assertIn("hello", r["stdout"])
         self.assertEqual(r["runtime"], "linux")
-        self.assertIn("pid", r["isolation"])
-        pid = self.call("sandbox.exec", {"sandbox_id": sid, "cmd": "echo $$"})
-        self.assertEqual(pid["stdout"].strip(), "1", "PID namespace should make the shell PID 1")
+        if _PID_NS:
+            self.assertIn("pid", r["isolation"])
+            pid = self.call("sandbox.exec", {"sandbox_id": sid, "cmd": "echo $$"})
+            self.assertEqual(pid["stdout"].strip(), "1", "PID namespace should make the shell PID 1")
+        else:
+            # Host blocks unprivileged user namespaces (e.g. Ubuntu 24.04 AppArmor default):
+            # aisb must degrade honestly to plain subprocess and say so in result + doctor.
+            self.assertEqual(r["isolation"], [], "no namespaces should be claimed when unshare is blocked")
+            doc = self.call("system.doctor", {})
+            native = {b["name"]: b for b in doc["runtimes"]["linux"]["backends"]}["native"]
+            self.assertEqual(native["isolation"], [])
+            self.assertTrue(native["hint"], "doctor should explain why namespace isolation is unavailable")
         argv = self.call("sandbox.exec", {"sandbox_id": sid, "cmd": ["printf", "%s-%s", "a", "b"]})
         self.assertEqual(argv["stdout"], "a-b")
         self.assertEqual(argv["exit_code"], 0)
@@ -85,12 +99,20 @@ class TestSandbox(TempHomeCase):
 
     def test_network_isolation_toggle(self):
         sid = self.new_linux()["id"]
-        off = self.call("sandbox.exec", {"sandbox_id": sid, "cmd": "python3 -c \"import socket; print([n for _, n in socket.if_nameindex()])\"", "network": False})
-        self.assertEqual(off["exit_code"], 0, off["stderr"])
-        self.assertNotIn("eth0", off["stdout"])
-        self.assertIn("net", off["isolation"])
-        on = self.call("sandbox.exec", {"sandbox_id": sid, "cmd": "python3 -c \"import socket; print([n for _, n in socket.if_nameindex()])\""})
+        probe = "python3 -c \"import socket; print([n for _, n in socket.if_nameindex()])\""
+        if _NET_NS:
+            off = self.call("sandbox.exec", {"sandbox_id": sid, "cmd": probe, "network": False})
+            self.assertEqual(off["exit_code"], 0, off["stderr"])
+            self.assertNotIn("eth0", off["stdout"])
+            self.assertIn("net", off["isolation"])
+        else:
+            # Without netns support network=false must refuse loudly instead of running with real network access.
+            err = self.err("sandbox.exec", {"sandbox_id": sid, "cmd": probe, "network": False})
+            self.assertEqual(err["code"], "E_BACKEND")
+            self.assertIn("network", err["message"].lower())
+        on = self.call("sandbox.exec", {"sandbox_id": sid, "cmd": probe})
         self.assertNotIn("net", on["isolation"])
+        self.assertEqual(on["exit_code"], 0, on["stderr"])
 
     def test_fs_operations_and_traversal_guard(self):
         sid = self.new_linux()["id"]

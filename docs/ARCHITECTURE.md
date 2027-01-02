@@ -132,7 +132,7 @@ AISB_HOME/sandboxes/<sandbox_id>/
 
 | 后端 | 实现要点 |
 | --- | --- |
-| `linux/native` | `unshare` 进入 pid/ipc/uts（`isolate.network=false` 时保留网络；否则加 net），`chroot` 不用；cwd 为 workspace；环境取 `default_env`。依赖 `unshare` 可执行文件与内核允许非特权用户命名空间。 |
+| `linux/native` | `unshare` 进入 pid/ipc/uts（`isolate.network=false` 时保留网络；否则加 net），`chroot` 不用；cwd 为 workspace；环境取 `default_env`。依赖 `unshare` 可执行文件与内核允许非特权用户命名空间；若被宿主策略（如 Ubuntu 24.04 AppArmor）禁止，`doctor` 返回 `isolation: []` 并附 hint，`network=false` 返回 `E_BACKEND`（不静默降级）。 |
 | `linux/rootfs` | `chroot <sb>/root <cmd>`；启动前 bind mount `/workspace`→`/workspace`、`/proc`→proc、tmpfs `/dev` 并补齐 `/dev/null|zero|random|urandom|tty`；包安装路径映射到 chroot 内（`_install_root`）。需要 CAP_SYS_ADMIN（root）做 mount。 |
 | `linux/docker` | 每沙箱一个持久容器（名字含 sandbox id），`docker exec` 执行、`docker cp` 投递文件；安装 deb 时 `dpkg -i`。**实验性**：需要可拉取镜像的 Docker 守护进程。 |
 | `windows/wine` | 私有 `WINEPREFIX=<sandbox>/wineprefix`，`WINEDEBUG=-all`；安装器：Inno/NSIS EXE、MSI（`msiexec /i`）、ZIP 解压、BAT/CMD；`pkg.launch` 对 GUI 程序默认 detached（在 `xvfb-run` 包裹下启动），控制台程序同步等待并过滤 Wine 的 `X connection to :NN broken` 噪声。 |

@@ -183,7 +183,7 @@ Wine GUI 程序（例如 `examples/hello-windows-gui.exe`）在 `pkg.launch` 时
 ## 沙箱与隔离
 
 - **文件边界**：`sandbox.fs_*` 只允许访问沙箱的 `workspace/` 与 `home/`，路径穿越、绝对路径越界、符号链接逃逸都会被拒绝；`policy.deny_paths` 是保留的声明式敏感路径清单（当前未在执行路径强制拦截，见 SECURITY.md）。
-- **进程边界**：Linux `native` 使用 `unshare(CLONE_NEWPID|NEWIPC|NEWUTS|可开关 NEWNET)`，命令以 `setsid` 启动，超时后杀整个进程组；输出超限按 head+tail 截断，完整日志写入 `AISB_HOME/logs`。
+- **进程边界**：Linux `native` 使用 `unshare(CLONE_NEWPID|NEWIPC|NEWUTS|可开关 NEWNET)`，命令以 `setsid` 启动，超时后杀整个进程组；输出超限按 head+tail 截断，完整日志写入 `AISB_HOME/logs`。宿主禁止非特权用户命名空间时退回普通子进程并在 `doctor` 中标注 `isolation: []`，此时 `network=false` 返回 `E_BACKEND`（fail-closed，不静默放行）。
 - **策略**：`policy.allowed_runtimes`、`policy.allowed_package_formats`、`max_package_bytes`、`max_timeout`、`max_snapshots_per_sandbox`；`isolate=false` 可关闭命名空间（仅调试用）。
 - **快照**：`sandbox.snapshot_create` 打包沙箱目录（workspace/home/安装产物/Wine prefix）与包表为 tar.gz（带 `__aisb_snapshot__.json`，可选 `include_memory` 连记忆一起存），`restore` 校验哈希后原子回滚并清理会话与显示状态。
 - **Docker**：不是安全边界，默认只监听 `127.0.0.1`；生产请加 `http_token` 并放在反向代理后。详见 [`docs/SECURITY.md`](docs/SECURITY.md)。
@@ -237,6 +237,7 @@ cat ~/.aisb/config.json                        # 首次 init 后生成，可手�
 
 ## 已知限制（请先读）
 
+- **Linux 命名空间隔离受宿主限制时**：若宿主禁止非特权用户命名空间（Ubuntu 24.04 默认 AppArmor 策略即是），`linux/native` 退回普通子进程并在 `doctor` 中标注 `isolation: []`；显式 `network=false` 会返回 `E_BACKEND` 而不会静默放行。需要隔离请 root 执行 `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` 或使用 `rootfs`/`docker`。
 - **Android 真实执行**：`emulator` 后端已在无 KVM / 无 binder / 无 Docker / 无 root 的云主机上实测到冷启动完成（`sys.boot_completed=1`），完整 `pkg.install → launch → screenshot` 流程经用户在自备环境实测通过（2027-01-02，见能力矩阵与 CHANGELOG v0.2.0）；4 GB 内存宿主请依赖自动 guest 内存（1024 MB）或显式 `android.emulator_memory_mb=1024` 避免宿主 OOM；`adb`/`waydroid`/`redroid`/`qemu` 在本机无设备/无 binder/无 Docker 镜像/无 Android-x86 镜像（SourceForge 下载被 Cloudflare 拦截），只做了代码路径与 fake 命令链测试，未在 CI 中实测。TCG 冷启动约 6–10 分钟、单实例约 2 GB 内存，不适合高并发。
 - **银河麒麟**：`kylin` 是用户态运行时（继承 `linux` 的命名空间/chroot），不含麒麟内核补丁、KYSEC 与 UKUI 桌面；`rootfs` 后端需自备麒麟 rootfs 与 root/用户命名空间，仓库只在 root 环境做 chroot 执行测试；RPM 解包不跑 `%post`、不写 RPM 数据库、不做依赖求解。
 - **纯血鸿蒙**：HarmonyOS NEXT 没有公开的 x86 容器/模拟器，`harmony` 在无鸿蒙设备时只能 `lite`（暂存 + HAP 分析）并明确返回 `runnable=false`；`hdc` 后端只在本机用 fake `hdc` 验证了命令链与返回解析。

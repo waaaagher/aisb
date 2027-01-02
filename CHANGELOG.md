@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.1 (2027-01-02)
+
+### 修复
+- **CI（GitHub Actions ubuntu-24.04）Unit tests 全挂的根因**：Ubuntu 24.04 默认用 AppArmor 限制非特权用户命名空间，`unshare --pid/--net` 返回 `Operation not permitted`，此前 `tests/test_sandbox.py` 硬性断言 `isolation` 含 `pid`/`net` 导致 3 个 job 全部失败（v0.1.0 的 CI 同样失败）。
+- **`linux/native` 诚实降级 + 网络隔离 fail-closed**：`unshare` 不可用时 `system.doctor` 的 `native` 后端新增 `isolation: []` 字段并在 `hint` 中说明原因（AppArmor 限制）与放开方式（root 执行 `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`）；此时 `sandbox.exec` 若显式传 `network=false` 会直接返回 `E_BACKEND`，不再静默在真实网络下执行命令。
+- 测试同步：`tests/test_sandbox.py` 启动时探测 userns 能力——可用时保持原有 pid/net 命名空间断言；受限时校验披露字段与 fail-closed 行为，两种宿主均能通过。本地（受限容器）`python -m unittest discover -s tests -t .` 仅剩依赖 CI 预先编译的 `examples/*.exe` 的 2 个用例需在 CI 构建后执行；`scripts/smoke.sh` 通过。
+
 ## v0.2.0 (2027-01-01)
 
 ### 新增运行时
