@@ -1,0 +1,76 @@
+name: apply-v040
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/apply-v040.yml"]
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Apply v0.4.0 overlay and tag
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://aka.doubaocdn.com/s/sLTXKJEKRl" -o /tmp/overlay.zip
+          echo "9950988eeacae41d6d67a477d12559d90a24aa92b6fb402f6b1dfea78250ce55  /tmp/overlay.zip" | sha256sum -c -
+          unzip -oq /tmp/overlay.zip -d .
+          git config user.name "aisb-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git rm -q .github/workflows/apply-v040.yml
+          git add -A
+          git commit -m "release: v0.4.0 (host budget, heavy-backend single-instance lock, Wine/Xvfb/Android Emulator tuning)"
+          git tag -f v0.4.0
+          git push origin main
+          git push -f origin v0.4.0
+
+      - name: Trigger CI on release commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/waaaagher/aisb/actions/workflows/ci.yml/dispatches" \
+            -d '{"ref":"main"}'
+
+      - name: Publish v0.4.0 release with source asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://aka.doubaocdn.com/s/2AABGkStPD" -o /tmp/aisb-v0.4.0-src.zip
+          echo "41a657052e807e97ff8ab99dcf31051a451c2ee787090f8a86d64d2e10094a42  /tmp/aisb-v0.4.0-src.zip" | sha256sum -c -
+          cat > /tmp/release-notes.md <<'EOF'
+          ## v0.4.0 — 小主机预算、重后端单实例锁、Wine/Xvfb/Android Emulator 调优
+
+          按 v0.4.0 兼容规划的 **P0** 实现（未包含 P1/P2，不做 UEFI/GPU 固件修改）。
+
+          ### 主要变更
+          - **主机分级预算**：`aisb/core/budget.py` 按 cgroup 有效资源分 `small`（≤2 vCPU 或 ≤4608 MB）/ `standard`；`budget.*` 配置；`system.host` 返回 `budget`，`doctor` 返回 `host.profile` 与 `budget`。
+          - **重后端单实例锁**：`android/emulator`、`android/qemu`、`android/waydroid`、`windows/qemu` 在 small 主机同一 `AISB_HOME` 仅允许一个存活实例；冲突返回 `E_BUSY`；持久化 `run/heavy.json`，支持子进程存活检测、陈旧记录自愈、`stop/delete` 幂等释放、已在线模拟器复用；Waydroid 外部会话锁持有到 stop/delete。
+          - **沙箱命令预算**：`linux/*` 与 `windows/wine` 子进程注入 `OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1`（用户 env 优先）；`linux/*`、`android/emulator|qemu`、`windows/qemu` 加 `nice -n 10`（可配可关）。
+          - **Android Emulator / Windows QEMU 调优**：small 主机模拟器 guest 内存封顶 `min(1024 MB, 有效内存×25%)`（128 MB 向上取整、最低 512 MB）、vCPU ≤2，`nice` + 线程上限；doctor/沙箱配置记录预算后的实际值与 `budget` 字段；Windows QEMU 默认 `-m 4096 -smp 2` 被压到 `≤1024 MB / ≤2 vCPU` 且重复 `start` 复用运行中实例。
+          - **Wine / Xvfb**：控制台 Wine 程序与静默 MSI 不再启动 Xvfb；small 主机 `xvfb-run` 与 `DisplayManager` 使用 `800x600x16` + `-nolisten tcp`（standard 仍 `1280x800x24`）；`WINEDLLOVERRIDES` 增加禁用 `winemenubuilder.exe` / `winedbg.exe`；`wine.xvfb_screen` 可覆盖。
+          - **修复**：`Config._load()` 默认配置改为深拷贝，避免 `Config.set()` 修改嵌套默认段污染同进程后续实例；重后端日志文件句柄关闭。
+
+          ### 验证与边界
+          - 本地 2 vCPU / 4032 MB（无 Wine / 无 Android SDK / 无 KVM）：`python3 -m unittest discover -s tests -t .` → **96 tests OK（skipped=5）**；Python 3.10 与 3.12 复跑同样 96 OK；`scripts/smoke.sh` 通过；新增 `tests/test_budget.py` 11 个用例。
+          - 本地热路径中位数（v0.3.0 → v0.4.0）：`system.host` 0.35→0.45 ms、`doctor` 46.9→48.3 ms、`sandbox.exec echo` 10.5→14.7 ms（+4.3 ms 来自 `nice` 一次 exec，可关）。
+          - 未在本地实测：真实 Wine（由 CI `wine64+xvfb` 作业验证）、Android Emulator 冷启动耗时/内存曲线与 1 核 vs 2 核 TCG 对比、真实 Windows qcow2 VM。重后端锁仅覆盖单个 `AISB_HOME`，不是跨主机分布式锁；预算策略不创建 cgroup、不做硬性内存隔离。
+          - 详见 `docs/RESOURCE_BUDGET.md` 与 `CHANGELOG.md`。
+
+          ### 源码资产
+          - `aisb-v0.4.0-src.zip`（sha256 `41a657052e807e97ff8ab99dcf31051a451c2ee787090f8a86d64d2e10094a42`）
+          EOF
+          gh release create v0.4.0 /tmp/aisb-v0.4.0-src.zip --verify-tag --title "v0.4.0 — 小主机预算、重后端单实例锁、Wine/Xvfb/Android Emulator 调优" --notes-file /tmp/release-notes.md
