@@ -29,9 +29,9 @@ jobs:
           python -m unittest discover -s tests -t . -v > /tmp/ut.log 2>&1
           echo "EXIT=$?" >> /tmp/ut.log
           cat /tmp/ut.log
-          cp /tmp/ut.log ci-debug.log
+          cp /tmp/ut.log ci-debug.txt
           git config user.name "ci-debug"
           git config user.email "ci-debug@users.noreply.github.com"
-          git add ci-debug.log
-          git commit -m "ci: capture unit test output" || true
-          git push origin HEAD:main || true
+          git add -f ci-debug.txt
+          git commit -m "ci: capture unit test output"
+          git push origin HEAD:main
